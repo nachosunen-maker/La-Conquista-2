@@ -58,7 +58,7 @@ import {
   type BattleSide,
   type Composition,
 } from "./battleRules";
-import { isScheduleWindow } from "./challengeRules";
+import { hasFrozenBattle } from "./challengeRules";
 
 /** Lectura de solo consulta: reconcilia armyUnits con la tabla heredada sin escribir ni duplicar registros ya migrados. */
 export async function readArmyUnitDocs(ctx: QueryCtx | MutationCtx, kingdomId: Id<"kingdoms">): Promise<any[]> {
@@ -971,6 +971,13 @@ export const launchAttack = mutation({
   handler: async (ctx, args) => {
     const { kingdom, userId } = await requireOwner(ctx, args.kingdomId);
     if (kingdom.userId === "guest_g9ai8cz") throw new Error("El reino demo no puede lanzar ataques.");
+    const [outgoingChallenges, incomingChallenges] = await Promise.all([
+      ctx.db.query("challenges").withIndex("by_challenger", (q) => q.eq("challengerKingdomId", args.kingdomId)).collect(),
+      ctx.db.query("challenges").withIndex("by_target", (q) => q.eq("targetKingdomId", args.kingdomId)).collect(),
+    ]);
+    if (hasFrozenBattle(args.kingdomId, [...outgoingChallenges, ...incomingChallenges])) {
+      throw new ConvexError("Tu contingente está congelado para una batalla del Parlamento; espera a que se resuelva antes de enviar marchas.");
+    }
     const now = Date.now();
     await settleRelationalKingdomEconomy(ctx, kingdom, userId, now);
 
@@ -1019,85 +1026,12 @@ export const launchAttack = mutation({
         throw new Error("El territorio neutral debe limitar con una de tus casillas propias para poder conquistarlo (Expansión contigua).");
       }
     } else {
-      // [MAESTRA P38] No existen ataques sorpresivos ni prematuros entre reinos:
-      // se exige un desafío parlamentario ACCEPTED exactamente entre atacante y defensor,
-      // con ventana y scheduledAt válidos ya alcanzados, sin caducar y no reutilizado.
-      const [asChallenger, existingMarches] = await Promise.all([
-        ctx.db.query("challenges").withIndex("by_challenger", (q) => q.eq("challengerKingdomId", args.kingdomId)).collect(),
-        ctx.db.query("armyMarches").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect(),
-      ]);
-
-      const usedChallengeIds = new Set<string>();
-      for (const m of existingMarches) {
-        if (m.challengeId && m.status !== "cancelada") {
-          usedChallengeIds.add(String(m.challengeId));
-        }
-      }
-
-      const pairChallenges = asChallenger.filter(
-        (ch) =>
-          String(ch.challengerKingdomId) === String(args.kingdomId) &&
-          String(ch.targetKingdomId) === String(target.ownerKingdomId)
+      // [P0 2026-12-12] El combate entre jugadores se resuelve solo por el Parlamento
+      // en la fecha pactada. Las marchas manuales quedan para conquistar territorio neutral;
+      // así no compiten dos rutas con reglas y recompensas distintas.
+      throw new ConvexError(
+        "Los combates contra otro reino se resuelven automáticamente por el Parlamento en la fecha pactada; no se envía una marcha manual contra su territorio."
       );
-
-      const acceptedUnused = pairChallenges.filter(
-        (ch) =>
-          ch.status === "ACCEPTED" &&
-          !ch.battleId &&
-          !ch.resolvedAt &&
-          !ch.activeMarchId &&
-          !ch.resolutionLockedBy &&
-          !usedChallengeIds.has(String(ch._id))
-      );
-
-      if (acceptedUnused.length === 0) {
-        const hasFrozen = pairChallenges.some((ch) => ch.status === "FROZEN");
-        if (hasFrozen) {
-          throw new ConvexError(
-            "Procedimiento de Parlamento requerido (P38): el desafío ya está congelado (FROZEN) para resolución automática del Parlamento y no admite ataques manuales."
-          );
-        }
-        const hasReusedOrResolved = pairChallenges.some(
-          (ch) =>
-            ch.status === "RESOLVED" ||
-            Boolean(ch.battleId) ||
-            Boolean(ch.resolvedAt) ||
-            Boolean(ch.activeMarchId) ||
-            Boolean(ch.resolutionLockedBy) ||
-            usedChallengeIds.has(String(ch._id))
-        );
-        if (hasReusedOrResolved) {
-          throw new ConvexError(
-            "Procedimiento de Parlamento requerido (P38): el desafío ya fue utilizado o resuelto y no puede reutilizarse para ataques adicionales."
-          );
-        }
-        throw new ConvexError(
-          "Procedimiento de Parlamento requerido (P38): para atacar territorios de otro reino debes contar con un desafío aceptado (ACCEPTED) vigente entre atacante y defensor."
-        );
-      }
-
-      const validScheduled = acceptedUnused.filter((ch) => {
-        const hasValidWindow = typeof ch.window === "string" && isScheduleWindow(ch.window);
-        const hasValidScheduledAt = typeof ch.scheduledAt === "number" && Number.isFinite(ch.scheduledAt) && ch.scheduledAt > 0;
-        const hasValidFreezeAt = typeof ch.freezeAt === "number" && Number.isFinite(ch.freezeAt) && ch.freezeAt <= (ch.scheduledAt as number);
-        const notExpiredBeforeResponse = typeof ch.respondedAt === "number" ? ch.respondedAt < ch.expiresAt : now < ch.expiresAt;
-        return hasValidWindow && hasValidScheduledAt && hasValidFreezeAt && notExpiredBeforeResponse;
-      });
-
-      if (validScheduled.length === 0) {
-        throw new ConvexError(
-          "Procedimiento de Parlamento requerido (P38): el desafío aceptado carece de una programación temporal válida (window, freezeAt, scheduledAt)."
-        );
-      }
-
-      const readyChallenge = validScheduled.find((ch) => now >= (ch.scheduledAt as number));
-      if (!readyChallenge) {
-        throw new ConvexError(
-          "Procedimiento de Parlamento requerido (P38): aún no ha llegado la fecha y hora programadas (scheduledAt) para iniciar el combate."
-        );
-      }
-
-      authorizedChallengeId = readyChallenge._id;
     }
 
     const distance = ownedCoords.length

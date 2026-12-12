@@ -38,6 +38,19 @@ async function foundKingdom(t: ReturnType<typeof createTestBackend>, subject: st
   return { asUser, kingdomId: kingdom._id as any };
 }
 
+async function discoverKingdom(t: ReturnType<typeof createTestBackend>, observerKingdomId: any, targetKingdomId: any) {
+  await t.run(async (ctx) => {
+    const target: any = await ctx.db.get(targetKingdomId);
+    if (target?.homeTerritoryId) {
+      await ctx.db.insert("exploredTerritories", {
+        kingdomId: observerKingdomId,
+        cellId: target.homeTerritoryId,
+        discoveredAt: T0,
+      });
+    }
+  });
+}
+
 async function setBuildingLevel(t: ReturnType<typeof createTestBackend>, kingdomId: any, buildingType: string, level: number) {
   await t.run(async (ctx) => {
     const existing = await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect();
@@ -570,6 +583,7 @@ describe("Parlamento y batalla (Bloques E y F)", () => {
       await ctx.db.insert("armyUnits", { kingdomId: b.kingdomId, unitType: "infanteria", level: 1, count: 200 });
     });
     await expect(a.asUser.mutation(api.parliament.createChallenge, { challengerKingdomId: a.kingdomId, targetKingdomId: a.kingdomId, challengeType: "batalla" })).rejects.toThrow(/a sí mismo/);
+    await discoverKingdom(t, a.kingdomId, b.kingdomId);
     const created = await a.asUser.mutation(api.parliament.createChallenge, { challengerKingdomId: a.kingdomId, targetKingdomId: b.kingdomId, challengeType: "batalla" });
     expect(created.distance).toBeGreaterThan(0);
 
@@ -612,6 +626,7 @@ describe("Parlamento y batalla (Bloques E y F)", () => {
       const res = await ctx.db.query("resources").withIndex("by_kingdom", (q) => q.eq("kingdomId", b.kingdomId)).first();
       if (res) await ctx.db.patch(res._id, { gold: 300, food: 2500 });
     });
+    await discoverKingdom(t, a.kingdomId, b.kingdomId);
     const created = await a.asUser.mutation(api.parliament.createChallenge, { challengerKingdomId: a.kingdomId, targetKingdomId: b.kingdomId, challengeType: "batalla" });
     const before = await b.asUser.query(api.kingdoms.getKingdomFull, { userId: "user-b" });
     const rejected = await b.asUser.mutation(api.parliament.rejectChallenge, { kingdomId: b.kingdomId, challengeId: created.challengeId });
@@ -860,7 +875,7 @@ describe("Autenticación y seguridad de identidad (P1, P4, T-01): identidad simu
 });
 
 describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () => {
-  test("lanza ataque, programa llegada, simula batalla y devuelve supervivientes", async () => {
+  test("una marcha PvP heredada simula batalla y devuelve supervivientes", async () => {
     const t = createTestBackend();
     const attacker = await foundKingdom(t, "user-atk", "Reino Atacante");
     const defender = await foundKingdom(t, "user-def", "Reino Defensor");
@@ -889,16 +904,34 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
       });
     });
 
-    const marchRes = await attacker.asUser.mutation(api.army.launchAttack, {
+    await expect(attacker.asUser.mutation(api.army.launchAttack, {
       kingdomId: attacker.kingdomId,
       cellId: targetCellId,
       units: [{ unitType: "infanteria", level: 1, count: 300 }],
-    });
-    expect(marchRes.success).toBe(true);
-    expect(marchRes.marchId).toBeDefined();
+    })).rejects.toThrow(/Parlamento/);
 
-    vi.setSystemTime(T0 + marchRes.durationSeconds * 1000 + 5000);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const marchId = await t.run(async (ctx) => {
+      const units = await ctx.db.query("armyUnits").withIndex("by_kingdom", (q) => q.eq("kingdomId", attacker.kingdomId)).collect();
+      const infantry = units.find((u) => u.unitType === "infanteria");
+      if (infantry) await ctx.db.patch(infantry._id, { count: infantry.count - 300 });
+      const [targetQ, targetR] = targetCellId.split(",").map(Number);
+      return ctx.db.insert("armyMarches", {
+        kingdomId: attacker.kingdomId,
+        targetCellId,
+        targetQ,
+        targetR,
+        distance: 5,
+        terrainMultiplier: 1,
+        units: [{ unitType: "infanteria", level: 1, count: 300 }],
+        startedAt: T0,
+        durationMs: 900_000,
+        completesAt: T0 + 900_000,
+        status: "marchando",
+        isConquest: false,
+      });
+    });
+    vi.setSystemTime(T0 + 905_000);
+    await t.mutation(internal.army.completeMarchScheduled, { marchId });
 
     const armyA = await attacker.asUser.query(api.army.getArmyState, { kingdomId: attacker.kingdomId });
     expect(armyA.summary.livingSoldiers).toBeGreaterThan(0);
@@ -933,15 +966,28 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
       });
     });
 
-    const marchRes = await attacker.asUser.mutation(api.army.launchAttack, {
-      kingdomId: attacker.kingdomId,
-      cellId: targetCellId,
-      units: [{ unitType: "infanteria", level: 2, count: 200 }],
+    const marchId = await t.run(async (ctx) => {
+      const units = await ctx.db.query("armyUnits").withIndex("by_kingdom", (q) => q.eq("kingdomId", attacker.kingdomId)).collect();
+      const infantry = units.find((u) => u.unitType === "infanteria" && u.level === 2);
+      if (infantry) await ctx.db.patch(infantry._id, { count: 0 });
+      const [targetQ, targetR] = targetCellId.split(",").map(Number);
+      return ctx.db.insert("armyMarches", {
+        kingdomId: attacker.kingdomId,
+        targetCellId,
+        targetQ,
+        targetR,
+        distance: 5,
+        terrainMultiplier: 1,
+        units: [{ unitType: "infanteria", level: 2, count: 200 }],
+        startedAt: T0,
+        durationMs: 900_000,
+        completesAt: T0 + 900_000,
+        status: "marchando",
+        isConquest: false,
+      });
     });
-    expect(marchRes.success).toBe(true);
-
-    vi.setSystemTime(T0 + marchRes.durationSeconds * 1000 + 5000);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    vi.setSystemTime(T0 + 905_000);
+    await t.mutation(internal.army.completeMarchScheduled, { marchId });
 
     const armyState = await attacker.asUser.query(api.army.getArmyState, { kingdomId: attacker.kingdomId });
     const level2Unit = armyState.units.find((u: any) => u.unitType === "infanteria" && u.level === 2);
@@ -949,7 +995,7 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
     expect(level2Unit.count).toBeGreaterThan(0);
   });
 
-  test("marcha calcula el multiplicador de terreno medio con datos reales de la base de datos y coincide con previewArmyMarchPlan", async () => {
+  test("previewArmyMarchPlan calcula el multiplicador de terreno medio con datos reales", async () => {
     const t = createTestBackend();
     const attacker = await foundKingdom(t, "user-atk-terr", "Reino Atacante Terreno");
     const defender = await foundKingdom(t, "user-def-terr", "Reino Defensor Terreno");
@@ -989,22 +1035,12 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
     expect(preview.plan.durationSeconds).toBeGreaterThanOrEqual(900);
     expect(preview.plan.durationSeconds).toBeLessThanOrEqual(43200);
 
-    // 2. Lanzar ataque y verificar coincidencia exacta con el plan
-    const marchRes = await attacker.asUser.mutation(api.army.launchAttack, {
+    // 2. [P0] Una marcha PvP nueva ya no se lanza: el Parlamento resuelve el duelo pactado.
+    await expect(attacker.asUser.mutation(api.army.launchAttack, {
       kingdomId: attacker.kingdomId,
       cellId: targetCellId,
       units: [{ unitType: "infanteria", level: 1, count: 100 }],
-    });
-    expect(marchRes.success).toBe(true);
-    expect(marchRes.distance).toBe(preview.plan.distance);
-    expect(marchRes.durationSeconds).toBe(preview.plan.durationSeconds);
-
-    // 3. Verificar datos guardados en la tabla armyMarches
-    const savedMarch = await t.run(async (ctx) => {
-      return await ctx.db.get(marchRes.marchId);
-    });
-    expect(savedMarch).toBeDefined();
-    expect(savedMarch?.terrainMultiplier).toBe(preview.terrainMultiplier);
+    })).rejects.toThrow(/Parlamento/);
   }, 15000);
 
   test("seguridad getWorldMap: prohíbe espiar la niebla de guerra de otro reino", async () => {
@@ -1262,10 +1298,12 @@ describe("Bloque 1: Espías, tope de 100 territorios y saneamiento", () => {
       });
     });
 
+    const atkT = await attacker.asUser.query(api.territories.getKingdomTerritories, { kingdomId: attacker.kingdomId });
+    const [ahq, ahr] = atkT.homeTerritoryId!.split(",").map(Number);
     await expect(
       attacker.asUser.mutation(api.army.launchAttack, {
         kingdomId: attacker.kingdomId,
-        cellId: defT.homeTerritoryId!,
+        cellId: `${ahq + 1},${ahr}`,
         units: [{ unitType: "espia", level: 1, count: 1 }],
       })
     ).rejects.toThrow(/espías no participan en marchas de ataque/i);
@@ -1381,16 +1419,28 @@ describe("Bloque 1: Espías, tope de 100 territorios y saneamiento", () => {
     expect(neutralRes.outcome).toBe("limite_territorios_alcanzado");
     expect(neutralRes.territoryCapBlocked).toBe(true);
 
-    // 4. Ataque contra enemigo con victoria aplastante cuando ya tiene 100 territorios: gana batalla pero no anexiona la celda #101
-    const enemyAttack = await attacker.asUser.mutation(api.army.launchAttack, {
-      kingdomId: attacker.kingdomId,
-      cellId: enemyCellId,
-      units: [{ unitType: "infanteria", level: 1, count: 500 }],
+    // 4. Marcha PvP heredada contra enemigo con 100 territorios: gana batalla pero no anexiona la celda #101
+    const enemyMarchId = await t.run(async (ctx) => {
+      const [targetQ, targetR] = enemyCellId.split(",").map(Number);
+      return ctx.db.insert("armyMarches", {
+        kingdomId: attacker.kingdomId,
+        targetCellId: enemyCellId,
+        targetQ,
+        targetR,
+        distance: 5,
+        terrainMultiplier: 1,
+        units: [{ unitType: "infanteria", level: 1, count: 500 }],
+        startedAt: T0,
+        durationMs: 900_000,
+        completesAt: T0 + 900_000,
+        status: "marchando",
+        isConquest: false,
+      });
     });
-    vi.setSystemTime(T0 + enemyAttack.durationSeconds * 1000 + 2000);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    vi.setSystemTime(T0 + 905_000);
+    await t.mutation(internal.army.completeMarchScheduled, { marchId: enemyMarchId });
 
-    const marchDoc = await t.run(async (ctx) => await ctx.db.get(enemyAttack.marchId));
+    const marchDoc = await t.run(async (ctx) => await ctx.db.get(enemyMarchId));
     expect((marchDoc?.battleResult as any)?.outcome).toBe("victoria");
     expect((marchDoc?.battleResult as any)?.territoryCapBlocked).toBe(true);
 

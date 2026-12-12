@@ -455,7 +455,7 @@ describe("Fase 3 — Bloque C: P38 flujo de combate con scheduler real y garant�
         cellId: defCapital,
         units: [{ unitType: "infanteria", level: 1, count: 100 }],
       })
-    ).rejects.toThrow(/FROZEN/i);
+    ).rejects.toThrow(/congelado/i);
 
     // 4. Avanzar hasta scheduledAt y ejecutar el scheduler real para resolveChallenge
     vi.advanceTimersByTime(accepted.scheduledAt - accepted.freezeAt + 5_000);
@@ -484,7 +484,7 @@ describe("Fase 3 — Bloque C: P38 flujo de combate con scheduler real y garant�
     expect(await totalInfantry(t, def.kingdomId)).toBe(defAfterFirst);
   });
 
-  test("dos rutas compitiendo por el mismo desafío (marcha vs scheduler) producen como máximo 1 batalla y 1 aplicación de bajas", async () => {
+  test("una marcha heredada y el scheduler producen como máximo 1 batalla y 1 aplicación de bajas", async () => {
     const t = createTestBackend();
     const atk = await foundKingdom(t, "p38race-atk", "Reino Carrera A");
     const def = await foundKingdom(t, "p38race-def", "Reino Carrera B");
@@ -523,10 +523,28 @@ describe("Fase 3 — Bloque C: P38 flujo de combate con scheduler real y garant�
       })
     );
 
-    const march = await atk.asUser.mutation(api.army.launchAttack, {
-      kingdomId: atk.kingdomId,
-      cellId: defCapital,
-      units: [{ unitType: "infanteria", level: 1, count: 200 }],
+    const march = await t.run(async (ctx) => {
+      const units = await ctx.db.query("armyUnits").withIndex("by_kingdom", (q) => q.eq("kingdomId", atk.kingdomId)).collect();
+      const infantry = units.find((u) => u.unitType === "infanteria");
+      if (infantry) await ctx.db.patch(infantry._id, { count: infantry.count - 200 });
+      const [targetQ, targetR] = defCapital.split(",").map(Number);
+      const marchId = await ctx.db.insert("armyMarches", {
+        kingdomId: atk.kingdomId,
+        targetCellId: defCapital,
+        targetQ,
+        targetR,
+        distance: 5,
+        terrainMultiplier: 1,
+        units: [{ unitType: "infanteria", level: 1, count: 200 }],
+        startedAt: T0,
+        durationMs: 900_000,
+        completesAt: T0 + 900_000,
+        status: "marchando",
+        isConquest: false,
+        challengeId: ch1,
+      });
+      await ctx.db.patch(ch1, { activeMarchId: marchId, resolutionLockedBy: "march" });
+      return { marchId, durationSeconds: 900 };
     });
 
     // Mientras la marcha vuela, resolveChallenge intenta ejecutarse -> DEBE abortar por exclusión mutua
@@ -592,6 +610,8 @@ describe("Fase 3 — Bloque C: P38 flujo de combate con scheduler real y garant�
     expect(await totalInfantry(t, atk.kingdomId)).toBe(atkBeforeStaleMarch + 50);
 
     // Escenario 3: desafío cancelado antes de la tarea programada -> scheduler no crea batalla ni aplica bajas
+    // [P0] Tras una batalla resuelta hay 24 h de enfriamiento antes de redesafiar al mismo rival.
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000 + 1_000);
     const ch3 = await atk.asUser.mutation(api.parliament.createChallenge, {
       challengerKingdomId: atk.kingdomId,
       targetKingdomId: def.kingdomId,

@@ -31,12 +31,14 @@ import {
   isScheduleWindow,
   pendingExpiry,
   predefinedMessageText,
+  hasFrozenBattle,
   rejectionPenalty,
   scheduleFor,
+  validateAcceptChallenge,
   validateNewChallenge,
   type ChallengeStatus,
 } from "./challengeRules";
-import { DEFAULT_TACTICAL_FORMATION, MORALE, PARLIAMENT, PREDEFINED_MESSAGES, TERRAINS, UNITS, UNIT_TYPES, WELLBEING, type UnitType } from "./balanceConfig";
+import { BATTLE_REWARDS, DEFAULT_TACTICAL_FORMATION, MORALE, PARLIAMENT, PREDEFINED_MESSAGES, TERRAINS, UNITS, UNIT_TYPES, WELLBEING, type UnitType } from "./balanceConfig";
 import type { ResourceType } from "./economyCalculations";
 
 type ChallengeDoc = Doc<"challenges">;
@@ -47,6 +49,58 @@ async function readKingdomChallenges(ctx: QueryCtx | MutationCtx, kingdomId: Id<
     ctx.db.query("challenges").withIndex("by_target", (q) => q.eq("targetKingdomId", kingdomId)).collect(),
   ]);
   return [...outgoing, ...incoming];
+}
+
+function challengeSummary(c: ChallengeDoc) {
+  return {
+    _id: c._id,
+    challengerKingdomId: c.challengerKingdomId,
+    targetKingdomId: c.targetKingdomId,
+    status: c.status as ChallengeStatus,
+    createdAt: c.createdAt,
+    respondedAt: c.respondedAt,
+    resolvedAt: c.resolvedAt,
+  };
+}
+
+async function readPairChallenges(
+  ctx: QueryCtx | MutationCtx,
+  firstKingdomId: Id<"kingdoms">,
+  secondKingdomId: Id<"kingdoms">
+): Promise<ChallengeDoc[]> {
+  const [first, second] = await Promise.all([
+    readKingdomChallenges(ctx, firstKingdomId),
+    readKingdomChallenges(ctx, secondKingdomId),
+  ]);
+  const byId = new Map<string, ChallengeDoc>();
+  for (const challenge of [...first, ...second]) byId.set(challenge._id, challenge);
+  return [...byId.values()];
+}
+
+/** [P0 2026-12-12] Rechazar y dejar caducar tienen el mismo coste de recursos. */
+async function applyRejectionPenalty(
+  ctx: MutationCtx,
+  kingdomId: Id<"kingdoms">,
+  now: number
+): Promise<Record<ResourceType, number>> {
+  const kingdom = await ctx.db.get(kingdomId);
+  if (!kingdom) throw new Error("Reino no encontrado.");
+  const settled = await settleRelationalKingdomEconomy(ctx, kingdom, kingdom.userId, now);
+  const penalty = rejectionPenalty(settled.settledResources);
+  const nextResources: Record<ResourceType, number> = { ...settled.settledResources };
+  for (const resource of ["gold", "wood", "stone", "iron", "food"] as const) {
+    nextResources[resource] -= penalty[resource];
+  }
+  await ctx.db.patch(settled.resources._id, nextResources);
+  return penalty;
+}
+
+/** Bloquea otras salidas militares mientras el contingente parlamentario está congelado. */
+export async function assertNoFrozenBattle(ctx: QueryCtx | MutationCtx, kingdomId: Id<"kingdoms">): Promise<void> {
+  const challenges = await readKingdomChallenges(ctx, kingdomId);
+  if (hasFrozenBattle(kingdomId, challenges.map(challengeSummary))) {
+    throw new Error("Tu contingente está congelado para una batalla del Parlamento; espera a que se resuelva.");
+  }
 }
 
 async function readBuildingLevels(ctx: QueryCtx | MutationCtx, kingdomId: Id<"kingdoms">): Promise<Record<string, number>> {
@@ -222,14 +276,24 @@ export const createChallenge = mutation({
     challengeType: v.string(),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.challengerKingdomId);
+    const { userId } = await requireOwner(ctx, args.challengerKingdomId);
     const target = await ctx.db.get(args.targetKingdomId);
     if (!target) throw new Error("El reino rival no existe.");
     if (!["batalla"].includes(args.challengeType)) throw new Error("Tipo de desafío no admitido; solo 'batalla' está disponible (D-37: sin apuestas).");
+    // [P0 2026-12-12] La elegibilidad que muestra la interfaz también se exige en servidor.
+    if (args.challengerKingdomId === args.targetKingdomId) throw new Error("Un reino no puede desafiarse a sí mismo.");
+    if (isKingdomOwner(target.userId, userId)) throw new Error("No puedes desafiar a otro reino de tu misma cuenta.");
+    if (isTestOrDemoKingdom({ userId: target.userId, name: target.name, monarchName: target.monarchName })) {
+      throw new Error("Ese reino no es un rival real de combate.");
+    }
+    const discoveredKingdomIds = await readDiscoveredKingdomIds(ctx, args.challengerKingdomId);
+    if (!discoveredKingdomIds.has(args.targetKingdomId)) {
+      throw new Error("Primero debes descubrir ese reino en el mapa para poder desafiarlo.");
+    }
     const [myLevels, targetLevels, existing] = await Promise.all([
       readBuildingLevels(ctx, args.challengerKingdomId),
       readBuildingLevels(ctx, args.targetKingdomId),
-      readKingdomChallenges(ctx, args.challengerKingdomId),
+      readPairChallenges(ctx, args.challengerKingdomId, args.targetKingdomId),
     ]);
     const now = Date.now();
     const validation = validateNewChallenge({
@@ -237,7 +301,7 @@ export const createChallenge = mutation({
       targetKingdomId: args.targetKingdomId,
       challengerParliamentLevel: myLevels.parlamento ?? 0,
       targetParliamentLevel: targetLevels.parlamento ?? 0,
-      existing: existing.map((c) => ({ challengerKingdomId: c.challengerKingdomId, targetKingdomId: c.targetKingdomId, status: c.status as ChallengeStatus, createdAt: c.createdAt })),
+      existing: existing.map(challengeSummary),
       now,
     });
     if (!validation.success) throw new Error(validation.error);
@@ -270,6 +334,14 @@ export const acceptChallenge = mutation({
     if (!isScheduleWindow(args.window)) throw new Error("Ventana de programación inválida: usa 'proxima', 'dias' o 'semana' (P38).");
     const now = Date.now();
     if (now >= challenge.expiresAt) throw new Error("El desafío ha caducado.");
+    const existing = await readPairChallenges(ctx, challenge.challengerKingdomId, challenge.targetKingdomId);
+    const activeValidation = validateAcceptChallenge({
+      challengerKingdomId: challenge.challengerKingdomId,
+      targetKingdomId: challenge.targetKingdomId,
+      existing: existing.map(challengeSummary),
+      currentChallengeId: args.challengeId,
+    });
+    if (!activeValidation.success) throw new Error(activeValidation.error);
     const { scheduledAt, freezeAt } = scheduleFor(now, args.window);
     const attackerUnits = await readArmyUnitDocs(ctx, challenge.challengerKingdomId);
     const attackerKingdom = await ctx.db.get(challenge.challengerKingdomId);
@@ -295,17 +367,14 @@ export const acceptChallenge = mutation({
 export const rejectChallenge = mutation({
   args: { kingdomId: v.id("kingdoms"), challengeId: v.id("challenges") },
   handler: async (ctx, args) => {
-    const { kingdom, userId } = await requireOwner(ctx, args.kingdomId);
+    await requireOwner(ctx, args.kingdomId);
     const challenge = await ctx.db.get(args.challengeId);
     if (!challenge || challenge.targetKingdomId !== args.kingdomId) throw new Error("El desafío no está dirigido a este reino.");
     const transition = assertTransition(challenge.status as ChallengeStatus, "REJECTED");
     if (!transition.success) throw new Error(transition.error);
     const now = Date.now();
-    const settled = await settleRelationalKingdomEconomy(ctx, kingdom, userId, now);
-    const penalty = rejectionPenalty(settled.settledResources);
-    const nextResources: Record<ResourceType, number> = { ...settled.settledResources };
-    for (const resource of ["gold", "wood", "stone", "iron", "food"] as const) nextResources[resource] -= penalty[resource];
-    await ctx.db.patch(settled.resources._id, nextResources);
+    if (now >= challenge.expiresAt) throw new Error("El desafío ha caducado.");
+    const penalty = await applyRejectionPenalty(ctx, args.kingdomId, now);
     await ctx.db.patch(args.challengeId, { status: "REJECTED", respondedAt: now, penaltyApplied: penalty });
     return { success: true, penalty };
   },
@@ -427,9 +496,12 @@ export const expireChallenge = internalMutation({
   handler: async (ctx, args) => {
     const challenge = await ctx.db.get(args.challengeId);
     if (!challenge || challenge.status !== "PENDING") return { expired: false };
-    if (Date.now() < challenge.expiresAt) return { expired: false };
-    await ctx.db.patch(args.challengeId, { status: "EXPIRED", respondedAt: Date.now() });
-    return { expired: true };
+    const now = Date.now();
+    if (now < challenge.expiresAt) return { expired: false };
+    // [P0 2026-12-12] No responder equivale a rechazar y aplica la misma penalización.
+    const penalty = await applyRejectionPenalty(ctx, challenge.targetKingdomId, now);
+    await ctx.db.patch(args.challengeId, { status: "EXPIRED", respondedAt: now, penaltyApplied: penalty });
+    return { expired: true, penalty };
   },
 });
 
@@ -624,12 +696,16 @@ export const resolveChallenge = internalMutation({
       battleId,
       resolutionLockedBy: "parliament",
     });
-    // [Misiones] Contadores de batalla y evaluación para ambos reinos.
-    for (const side of [current.challengerKingdomId, current.targetKingdomId]) {
-      await recordMissionEvent(ctx, side, "battlesFought", 1, false);
-      if (report.winnerKingdomId === side) await recordMissionEvent(ctx, side, "battlesWon", 1, false);
-      if (report.winnerKingdomId === side && report.crushingVictory) await recordMissionEvent(ctx, side, "crushingVictories", 1, false);
-      await evaluateKingdomMissions(ctx, side, now);
+    // [Misiones] Solo cuentan batallas con contingentes significativos en ambos bandos.
+    const meaningfulBattle = Math.min(report.attacker.initial, report.defender.initial)
+      >= BATTLE_REWARDS.SIZE_SCALING.MIN_ARMY_SIZE;
+    if (meaningfulBattle) {
+      for (const side of [current.challengerKingdomId, current.targetKingdomId]) {
+        await recordMissionEvent(ctx, side, "battlesFought", 1, false);
+        if (report.winnerKingdomId === side) await recordMissionEvent(ctx, side, "battlesWon", 1, false);
+        if (report.winnerKingdomId === side && report.crushingVictory) await recordMissionEvent(ctx, side, "crushingVictories", 1, false);
+        await evaluateKingdomMissions(ctx, side, now);
+      }
     }
     return { resolved: true, battleId, outcome: report.outcome };
   },

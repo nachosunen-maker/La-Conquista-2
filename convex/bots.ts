@@ -15,7 +15,7 @@ import { requireOwner } from "./buildings";
 import { settleRelationalKingdomEconomy } from "./economy";
 import { calculateEspionageCost, computeTechnologyModifiers, readCompletedTechnologyIds } from "./technologyRules";
 import { validateBuildingCollection } from "./buildingRules";
-import { simulateBattle } from "./battleRules";
+import { simulateBattle, totalUnits } from "./battleRules";
 import { evaluateKingdomMissions, recordMissionEvent } from "./missions";
 import {
   BOT_DIFFICULTY_LABELS,
@@ -34,11 +34,12 @@ import {
   totalBotUnits,
 } from "./botRules";
 import {
+  assertNoFrozenBattle,
   snapshotSide,
   applyCasualtiesToArmy,
   removeDeadFromPopulation,
 } from "./parliament";
-import { MORALE, PARLIAMENT, TECH_EFFECT_CAPS } from "./balanceConfig";
+import { BATTLE_REWARDS, MORALE, PARLIAMENT, TECH_EFFECT_CAPS } from "./balanceConfig";
 
 export const listBots = query({
   args: { kingdomId: v.id("kingdoms") },
@@ -55,11 +56,19 @@ export const listBots = query({
     const { cycleIndex, cycleExpiresAtMs } = getRotationCycle(now);
     const activeBots = getAllActiveBots(now);
 
-    const [buildings, completedTech, espionageDocs] = await Promise.all([
+    const [buildings, completedTech, espionageDocs, ownChallenges] = await Promise.all([
       ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect(),
       readCompletedTechnologyIds(ctx, args.kingdomId),
       ctx.db.query("espionageReports").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect(),
+      ctx.db.query("challenges").withIndex("by_challenger", (q) => q.eq("challengerKingdomId", args.kingdomId)).collect(),
     ]);
+    const botCooldownUntil = new Map<string, number>();
+    for (const challenge of ownChallenges) {
+      if (!challenge.challengeType.startsWith("BOT_BATTLE:")) continue;
+      const botId = challenge.challengeType.slice("BOT_BATTLE:".length);
+      const until = challenge.createdAt + PARLIAMENT.BOT_BATTLE_COOLDOWN_MS;
+      if (until > now) botCooldownUntil.set(botId, Math.max(botCooldownUntil.get(botId) ?? 0, until));
+    }
 
     const collection = validateBuildingCollection(buildings);
     const levels = collection.success ? collection.levels : {};
@@ -108,6 +117,7 @@ export const listBots = query({
         isPermanent: bot.isPermanent,
         description: bot.description,
         armyEstimate: estimate.total,
+        cooldownUntil: botCooldownUntil.get(bot.id) ?? null,
         compositionEstimate: activeReport ? estimate.composition : null,
         espionageReport: activeReport
           ? {
@@ -208,12 +218,33 @@ export const attackBot = mutation({
     const bot = getBotById(args.botId);
     if (!bot) throw new Error(`Bot militar "${args.botId}" no encontrado.`);
 
+    // [P0 2026-12-12] Reglas de acceso y anti-farmeo también en servidor.
+    const buildings = await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect();
+    const collection = validateBuildingCollection(buildings);
+    const parliamentLevel = collection.success ? collection.levels.parlamento ?? 0 : 0;
+    if (parliamentLevel < PARLIAMENT.REQUIRED_PARLIAMENT_LEVEL) {
+      throw new Error(`Se necesita Parlamento nivel ${PARLIAMENT.REQUIRED_PARLIAMENT_LEVEL} para combatir contra monarcas bot.`);
+    }
+    await assertNoFrozenBattle(ctx, args.kingdomId);
+    const now = Date.now();
+    const ownChallenges = await ctx.db
+      .query("challenges")
+      .withIndex("by_challenger", (q) => q.eq("challengerKingdomId", args.kingdomId))
+      .collect();
+    const lastBotBattleAt = ownChallenges
+      .filter((c) => c.challengeType === `BOT_BATTLE:${bot.id}`)
+      .reduce((latest, c) => Math.max(latest, c.createdAt), 0);
+    const cooldownUntil = lastBotBattleAt + PARLIAMENT.BOT_BATTLE_COOLDOWN_MS;
+    if (lastBotBattleAt > 0 && now < cooldownUntil) {
+      const remainingMinutes = Math.ceil((cooldownUntil - now) / 60_000);
+      throw new Error(`Debes esperar ${remainingMinutes} minutos antes de volver a combatir contra ${bot.monarchName}.`);
+    }
+
     // 1. Snapshot del atacante (el jugador)
     const attackerSide = await snapshotSide(ctx, args.kingdomId, "attacker", 0, 1);
-    const playerPersonnel = attackerSide.composition.infanteria + attackerSide.composition.arqueria + attackerSide.composition.caballeria;
-    const playerMachines = attackerSide.composition.asedio;
-    if (playerPersonnel + playerMachines <= 0) {
-      throw new Error("No tienes tropas disponibles para iniciar el combate contra este monarca.");
+    const deployedUnits = totalUnits(attackerSide.composition);
+    if (deployedUnits < BATTLE_REWARDS.SIZE_SCALING.MIN_ARMY_SIZE) {
+      throw new Error(`Necesitas desplegar al menos ${BATTLE_REWARDS.SIZE_SCALING.MIN_ARMY_SIZE} efectivos para combatir contra este monarca.`);
     }
 
     // 2. Construcción de la ficha del defensor (el bot)
@@ -221,7 +252,6 @@ export const attackBot = mutation({
 
     // 3. Ejecución determinista del combate (simulateBattle)
     const report = simulateBattle(attackerSide, defenderSide);
-    const now = Date.now();
 
     // 4. Registro de desafío formal (para referencia relacional de la batalla)
     const challengeId = await ctx.db.insert("challenges", {
@@ -288,10 +318,7 @@ export const attackBot = mutation({
         updatedAt: now,
       };
 
-      if (won && report.crushingVictory) {
-        patch.pendingTerritoryClaims = (currentKingdomDoc.pendingTerritoryClaims ?? 0) + 1;
-      }
-
+      // [P0 2026-12-12] Los bots no conceden reclamaciones territoriales.
       const honorGain = report.honorAwarded.attacker;
       const gloryGain = report.gloryAwarded.attacker;
       patch.honor = Math.max(0, (currentKingdomDoc.honor ?? 0) + honorGain);
@@ -315,6 +342,7 @@ export const attackBot = mutation({
       battleId,
       outcome: report.outcome,
       crushingVictory: report.crushingVictory,
+      cooldownUntil: now + PARLIAMENT.BOT_BATTLE_COOLDOWN_MS,
       report: battleReportWithMeta,
     };
   },

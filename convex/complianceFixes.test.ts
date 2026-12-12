@@ -189,7 +189,7 @@ describe("Paquete B: Motor de combate, progresión, hospital y reglas P23/P25/P2
     expect(summary.byType.espia.active).toBe(4); // visible en desglose, excluido de combate/raciones
   });
 
-  test("P38, P48 y P54: launchAttack exige Parlamento en PvP, protege capital y descuenta muertos del atacante", async () => {
+  test("P38, P48 y P54: launchAttack no crea marchas PvP y una marcha heredada protege capital y descuenta muertos", async () => {
     const t = createTestBackend();
     const attacker = await foundKingdom(t, "user-p38-atk", "Reino P38 Atacante");
     const defender = await foundKingdom(t, "user-p38-def", "Reino P38 Defensor");
@@ -215,9 +215,9 @@ describe("Paquete B: Motor de combate, progresión, hospital y reglas P23/P25/P2
         cellId: defCapitalId,
         units: [{ unitType: "infanteria", level: 1, count: 300 }],
       })
-    ).rejects.toThrow(/Procedimiento de Parlamento requerido \(P38\)/i);
+    ).rejects.toThrow(/Parlamento/i);
 
-    // 2. Con desafío ACCEPTED y programación temporal P38 válida ya alcanzada, el ataque se permite
+    // 2. [P0] Ni con desafío ACCEPTED se crea una marcha PvP nueva; se simula una heredada.
     await t.run(async (ctx) => {
       await ctx.db.insert("challenges", {
         challengerKingdomId: attacker.kingdomId,
@@ -238,15 +238,34 @@ describe("Paquete B: Motor de combate, progresión, hospital y reglas P23/P25/P2
       return p?.total ?? 0;
     });
 
-    const march = await attacker.asUser.mutation(api.army.launchAttack, {
+    await expect(attacker.asUser.mutation(api.army.launchAttack, {
       kingdomId: attacker.kingdomId,
       cellId: defCapitalId,
       units: [{ unitType: "infanteria", level: 1, count: 300 }],
+    })).rejects.toThrow(/Parlamento/i);
+    const march = await t.run(async (ctx) => {
+      const units = await ctx.db.query("armyUnits").withIndex("by_kingdom", (q) => q.eq("kingdomId", attacker.kingdomId)).collect();
+      const infantry = units.find((u) => u.unitType === "infanteria");
+      if (infantry) await ctx.db.patch(infantry._id, { count: infantry.count - 300 });
+      const [targetQ, targetR] = defCapitalId.split(",").map(Number);
+      const marchId = await ctx.db.insert("armyMarches", {
+        kingdomId: attacker.kingdomId,
+        targetCellId: defCapitalId,
+        targetQ,
+        targetR,
+        distance: 5,
+        terrainMultiplier: 1,
+        units: [{ unitType: "infanteria", level: 1, count: 300 }],
+        startedAt: T0,
+        durationMs: 900_000,
+        completesAt: T0 + 900_000,
+        status: "marchando",
+        isConquest: false,
+      });
+      return { marchId };
     });
-    expect(march.success).toBe(true);
-
-    vi.setSystemTime(T0 + march.durationSeconds * 1000 + 2000);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    vi.setSystemTime(T0 + 902_000);
+    await t.mutation(internal.army.completeMarchScheduled, { marchId: march.marchId });
 
     // 3. Capital enemiga protegida (P48): sigue perteneciendo al defensor y sigue siendo isHome=true
     const [capitalDoc, marchDoc, popAfter] = await t.run(async (ctx) => {

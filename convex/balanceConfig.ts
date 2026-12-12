@@ -1359,7 +1359,13 @@ export const PARLIAMENT = {
   WAGERS_ENABLED: false,
   /** [COMPLEMENTO D-40] Máximo de desafíos pendientes y enfriamiento por rival. */
   MAX_PENDING_PER_KINGDOM: 3,
+  /** [P0 2026-12-12] Tope de desafíos entrantes pendientes para evitar spam diplomático. */
+  MAX_PENDING_INCOMING_PER_KINGDOM: 5,
+  /** [P0 2026-12-12] Un reino solo puede tener una batalla aceptada/congelada activa. */
+  MAX_ACTIVE_BATTLES_PER_KINGDOM: 1,
   SAME_RIVAL_COOLDOWN_MS: 24 * 60 * 60 * 1000,
+  /** [P0 2026-12-12] Cada bot solo puede combatirse una vez cada 24 horas por reino. */
+  BOT_BATTLE_COOLDOWN_MS: 24 * 60 * 60 * 1000,
   /** [COMPLEMENTO D-42] Nivel de Parlamento necesario para enviar o recibir desafíos. */
   REQUIRED_PARLIAMENT_LEVEL: 1,
   /** [COMPLEMENTO D-39] Espionaje: error de estimación según nivel y coste por informe. */
@@ -1368,8 +1374,11 @@ export const PARLIAMENT = {
     costByLevel: { 1: 100, 2: 250, 3: 500, 4: 1000 } as Readonly<Record<number, number>>,
     reportTtlMs: 24 * 60 * 60 * 1000,
   },
-  /** [DERIVADO] Un desafío pendiente caduca si no se responde antes de la ventana más larga (7 días reales). */
-  PENDING_EXPIRY_MS: 7 * TIME.MS_PER_GAME_YEAR,
+  /**
+   * [P0 2026-12-12] Respuesta en 48 horas reales. Dejar caducar equivale a rechazar:
+   * se aplica la misma penalización de recursos que al rechazo expreso.
+   */
+  PENDING_EXPIRY_MS: 2 * TIME.MS_PER_GAME_YEAR,
 } as const;
 export type ScheduleWindow = keyof typeof PARLIAMENT.SCHEDULE_WINDOWS_MS;
 

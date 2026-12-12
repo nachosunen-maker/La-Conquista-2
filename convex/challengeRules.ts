@@ -60,6 +60,8 @@ export interface ExistingChallengeSummary {
   targetKingdomId: string;
   status: ChallengeStatus;
   createdAt: number;
+  respondedAt?: number;
+  resolvedAt?: number;
 }
 
 /** [COMPLEMENTO D-40, D-42] Validación de un nuevo desafío. */
@@ -85,6 +87,10 @@ export function validateNewChallenge(input: {
   if (pendingByChallenger.length >= PARLIAMENT.MAX_PENDING_PER_KINGDOM) {
     return { success: false, error: `Ya tienes ${PARLIAMENT.MAX_PENDING_PER_KINGDOM} desafíos pendientes de respuesta.` };
   }
+  const pendingForTarget = open.filter((c) => c.targetKingdomId === input.targetKingdomId && c.status === "PENDING");
+  if (pendingForTarget.length >= PARLIAMENT.MAX_PENDING_INCOMING_PER_KINGDOM) {
+    return { success: false, error: "El reino rival ya tiene demasiados desafíos pendientes de respuesta." };
+  }
   const duplicate = open.find((c) =>
     (c.challengerKingdomId === input.challengerKingdomId && c.targetKingdomId === input.targetKingdomId) ||
     (c.challengerKingdomId === input.targetKingdomId && c.targetKingdomId === input.challengerKingdomId)
@@ -92,15 +98,56 @@ export function validateNewChallenge(input: {
   if (duplicate) {
     return { success: false, error: "Ya existe un desafío abierto entre ambos reinos." };
   }
-  const recent = input.existing.find((c) =>
-    c.challengerKingdomId === input.challengerKingdomId && c.targetKingdomId === input.targetKingdomId &&
-    input.now - c.createdAt < PARLIAMENT.SAME_RIVAL_COOLDOWN_MS
-  );
-  if (recent) {
-    const remainingMs = PARLIAMENT.SAME_RIVAL_COOLDOWN_MS - (input.now - recent.createdAt);
+  const recent = input.existing
+    .filter((c) =>
+      (c.challengerKingdomId === input.challengerKingdomId && c.targetKingdomId === input.targetKingdomId) ||
+      (c.challengerKingdomId === input.targetKingdomId && c.targetKingdomId === input.challengerKingdomId)
+    )
+    .map((c) => Math.max(c.createdAt, c.respondedAt ?? 0, c.resolvedAt ?? 0))
+    .filter((lastEventAt) => input.now - lastEventAt < PARLIAMENT.SAME_RIVAL_COOLDOWN_MS)
+    .sort((a, b) => b - a)[0];
+  if (recent !== undefined) {
+    const remainingMs = PARLIAMENT.SAME_RIVAL_COOLDOWN_MS - (input.now - recent);
     return { success: false, error: `Debes esperar ${Math.ceil(remainingMs / 60_000)} minutos antes de volver a desafiar a este rival.` };
   }
   return { success: true };
+}
+
+/**
+ * [P0 2026-12-12] Una sola batalla aceptada/congelada por reino.
+ * Evita que la misma foto del ejército luche en varios frentes a la vez.
+ */
+export function validateAcceptChallenge(input: {
+  challengerKingdomId: string;
+  targetKingdomId: string;
+  existing: ReadonlyArray<ExistingChallengeSummary & { _id?: string }>;
+  currentChallengeId?: string;
+}): { success: true } | { success: false; error: string } {
+  const active = input.existing.filter((c) =>
+    c._id !== input.currentChallengeId && (c.status === "ACCEPTED" || c.status === "FROZEN")
+  );
+  const challengerActive = active.filter((c) =>
+    c.challengerKingdomId === input.challengerKingdomId || c.targetKingdomId === input.challengerKingdomId
+  );
+  if (challengerActive.length >= PARLIAMENT.MAX_ACTIVE_BATTLES_PER_KINGDOM) {
+    return { success: false, error: "El reino desafiante ya tiene una batalla aceptada en preparación." };
+  }
+  const targetActive = active.filter((c) =>
+    c.challengerKingdomId === input.targetKingdomId || c.targetKingdomId === input.targetKingdomId
+  );
+  if (targetActive.length >= PARLIAMENT.MAX_ACTIVE_BATTLES_PER_KINGDOM) {
+    return { success: false, error: "Ya tienes una batalla aceptada en preparación; resuélvela antes de aceptar otra." };
+  }
+  return { success: true };
+}
+
+export function hasFrozenBattle(
+  kingdomId: string,
+  existing: ReadonlyArray<ExistingChallengeSummary>
+): boolean {
+  return existing.some((c) =>
+    c.status === "FROZEN" && (c.challengerKingdomId === kingdomId || c.targetKingdomId === kingdomId)
+  );
 }
 
 export function isPredefinedMessage(id: string): boolean {

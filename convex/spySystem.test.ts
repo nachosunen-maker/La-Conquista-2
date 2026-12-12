@@ -2385,7 +2385,7 @@ describe("Pruebas de regresión del sistema militar y parches de lanzamiento de 
     expect(unitsNow.filter((d: any) => isSpyUnitDoc(d)).reduce((s, d) => s + d.count, 0)).toBe(4);
   });
 
-  test("9. Combate real entre dos reinos: conserva el combate normal, aísla espías en ambos bandos y no duplica supervivientes al reejecutar", async () => {
+  test("9. Combate heredado entre dos reinos: conserva el combate normal, aísla espías en ambos bandos y no duplica supervivientes al reejecutar", async () => {
     const t = createTestBackend();
     const { asUser: asAttacker, kingdomId: attackerId } = await foundKingdom(t, "reg-battle-atk", "Reino Atacante");
     const { kingdomId: defenderId } = await foundKingdom(t, "reg-battle-def", "Reino Defensor");
@@ -2423,15 +2423,31 @@ describe("Pruebas de regresión del sistema militar y parches de lanzamiento de 
       return { atkSpyId, atkContraId, defSpyId, defContraId };
     });
 
-    const launch = await asAttacker.mutation(api.army.launchAttack, {
+    await expect(asAttacker.mutation(api.army.launchAttack, {
       kingdomId: attackerId,
       cellId: "1,1",
-      units: [
-        { unitType: "infanteria", level: 2, count: 20 },
-        { unitType: "infanteria", level: 2, count: 30 },
-      ],
+      units: [{ unitType: "infanteria", level: 2, count: 50 }],
+    })).rejects.toThrow(/Parlamento/i);
+    const launch = await t.run(async (ctx) => {
+      const units = await ctx.db.query("armyUnits").withIndex("by_kingdom", (q) => q.eq("kingdomId", attackerId)).collect();
+      const infantry = units.find((u) => u.unitType === "infanteria" && u.level === 2 && !u.isSpy);
+      if (infantry) await ctx.db.patch(infantry._id, { count: 0 });
+      const marchId = await ctx.db.insert("armyMarches", {
+        kingdomId: attackerId,
+        targetCellId: "1,1",
+        targetQ: 1,
+        targetR: 1,
+        distance: 2,
+        terrainMultiplier: 1,
+        units: [{ unitType: "infanteria", level: 2, count: 50 }],
+        startedAt: now,
+        durationMs: 900_000,
+        completesAt: now + 900_000,
+        status: "marchando",
+        isConquest: false,
+      });
+      return { marchId };
     });
-    expect(launch.success).toBe(true);
 
     // Ejecutar combate real y comprobar idempotencia ante una segunda invocación
     const res1 = await t.mutation(internal.army.completeMarchScheduled, { marchId: launch.marchId });

@@ -341,6 +341,7 @@ export function ParliamentPanel(props: {
       try {
         const result: any = await attackBot({ kingdomId, botId });
         if (result && result.success === false) return result;
+        convex.query(listBotsQuery, { kingdomId }).then((d) => setRemoteBotData(d)).catch(() => {});
         const outcome = result.outcome === 'victoria'
           ? `¡Victoria contra ${botName}!${result.crushingVictory ? ' (Victoria aplastante)' : ''}`
           : result.outcome === 'empate'
@@ -478,7 +479,7 @@ export function ParliamentPanel(props: {
                 : `tú +${battle.role === 'attacker' ? r.honorAwarded.attacker : r.honorAwarded.defender} honor / ${battle.role === 'attacker' ? r.gloryAwarded.attacker : r.gloryAwarded.defender} gloria · rival +${battle.role === 'attacker' ? r.honorAwarded.defender : r.honorAwarded.attacker} honor / ${battle.role === 'attacker' ? r.gloryAwarded.defender : r.gloryAwarded.attacker} gloria`}
               {' · '}Desgaste de equipo: {battle.role === 'attacker' ? r.equipmentWear.attacker : r.equipmentWear.defender} %
               {' · '}Botín: {r.lootTransferred ? 'transferido' : 'sin botín'}
-              {' · '}Territorio: {battle.crushingVictory ? 'el vencedor puede reclamar un territorio libre cercano' : 'sin cambios'}
+              {' · '}Territorio: {(r as any).botBattle ? 'sin reclamación territorial contra bots' : battle.crushingVictory ? 'el vencedor puede reclamar un territorio libre cercano' : 'sin cambios'}
             </p>
           </div>
         )}
@@ -539,7 +540,7 @@ export function ParliamentPanel(props: {
           </div>
         </div>
         <p className="text-[10px] text-[#615545]">
-          Todo combate pasa por el Parlamento. Rechazar cuesta el 2 % de cada recurso; aceptar fija la batalla a 1, 3 o 7 días reales y congela el contingente 15 minutos antes.
+          Todo combate entre jugadores pasa por el Parlamento y se resuelve en la fecha pactada. Hay 48 horas para responder: rechazar o dejar caducar cuesta el 2 % de cada recurso. Aceptar fija la batalla a 1, 3 o 7 días reales, congela el contingente 15 minutos antes y solo puede haber una batalla aceptada activa por reino.
         </p>
       </PanelSection>
 
@@ -642,11 +643,11 @@ export function ParliamentPanel(props: {
                       <button
                         type="button"
                         className={primaryButton}
-                        disabled={!hasParliament || action.busy !== null}
+                        disabled={!hasParliament || action.busy !== null || Boolean(bot.cooldownUntil)}
                         onClick={() => handleBotAttack(bot.id, bot.monarchName)}
-                        title="Iniciar combate inmediato contra este monarca"
+                        title={bot.cooldownUntil ? `Disponible de nuevo el ${formatDateTime(bot.cooldownUntil)}` : 'Iniciar combate inmediato contra este monarca (una vez cada 24 horas)'}
                       >
-                        {action.busy === `attack-bot-${bot.id}` ? 'Combatiendo…' : '⚔️ Atacar'}
+                        {action.busy === `attack-bot-${bot.id}` ? 'Combatiendo…' : bot.cooldownUntil ? '⏳ Enfriamiento 24 h' : '⚔️ Atacar'}
                       </button>
                       <button
                         type="button"

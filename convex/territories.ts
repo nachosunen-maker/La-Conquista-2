@@ -4158,6 +4158,7 @@ export const previewArmyMarchPlan = query({
     }
 
     const currentFatigue = typeof kingdom.armyFatigue === "number" ? kingdom.armyFatigue : 0;
+    const completedTech = await readCompletedTechnologyIds(ctx, args.kingdomId);
     const plan = calculateArmyMarchPlan({
       from: homeCoord,
       to: targetCoord,
@@ -4165,7 +4166,9 @@ export const previewArmyMarchPlan = query({
       currentFatigue,
       departureTimeMs: Date.now(),
       terrainMultiplier,
+      civilization: kingdom.civilization,
       civilizationPassive: civPassive,
+      technologyModifiers: computeTechnologyModifiers(completedTech),
     });
 
     return {

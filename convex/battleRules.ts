@@ -333,16 +333,16 @@ export function calculateBattleRewards(
   const ratioA = nA > 0 ? nD / nA : 1;
   const ratioD = nD > 0 ? nA / nD : 1;
 
-  // Límite mínimo de efectivos para evitar batallas artificiales (farming de duelos 1 vs 1)
+  // Límite mínimo de efectivos para evitar batallas artificiales (farming de duelos 1 vs 1).
+  // [P0 2026-12-12] Por debajo del mínimo no hay honor, gloria ni pérdida de gloria.
   const minArmyLimit = BATTLE_REWARDS.SIZE_SCALING.MIN_ARMY_SIZE;
   const minUnitsPresent = Math.min(nA, nD);
-  const sizeFactor = minUnitsPresent < minArmyLimit && minUnitsPresent > 0 ? minUnitsPresent / minArmyLimit : 1;
 
   const rawScaleA = Math.max(BATTLE_REWARDS.SIZE_SCALING.MIN_SCALE, Math.min(BATTLE_REWARDS.SIZE_SCALING.MAX_SCALE, Math.sqrt(ratioA)));
   const rawScaleD = Math.max(BATTLE_REWARDS.SIZE_SCALING.MIN_SCALE, Math.min(BATTLE_REWARDS.SIZE_SCALING.MAX_SCALE, Math.sqrt(ratioD)));
 
-  const scaleA = Math.round(rawScaleA * sizeFactor * 100) / 100;
-  const scaleD = Math.round(rawScaleD * sizeFactor * 100) / 100;
+  const scaleA = Math.round(rawScaleA * 100) / 100;
+  const scaleD = Math.round(rawScaleD * 100) / 100;
 
   // Determinar nivel de victoria
   let winTier: "crushing" | "decisive" | "standard" | "narrow" = "standard";
@@ -362,30 +362,39 @@ export function calculateBattleRewards(
     winBase = BATTLE_REWARDS.narrowVictory;
   }
 
-  if (outcome === "victoria") {
-    const effScaleA = (nA === 0 && nD === 0) ? 1 : scaleA;
-    const honorA = Math.max(1, Math.round(winBase.honor * effScaleA));
-    const gloryA = Math.max(1, Math.round(winBase.glory * effScaleA));
+  if (minUnitsPresent < minArmyLimit) {
+    const attackerTier = outcome === "victoria" ? winTier : outcome === "derrota" ? "defeat" : "draw";
+    const defenderTier = outcome === "derrota" ? winTier : outcome === "victoria" ? "defeat" : "draw";
     return {
-      attacker: { honor: honorA, glory: gloryA, baseHonor: winBase.honor, baseGlory: winBase.glory, sizeScale: effScaleA, victoryTier: winTier },
+      attacker: { honor: 0, glory: 0, baseHonor: 0, baseGlory: 0, sizeScale: 0, victoryTier: attackerTier },
+      defender: { honor: 0, glory: 0, baseHonor: 0, baseGlory: 0, sizeScale: 0, victoryTier: defenderTier },
+    };
+  }
+
+  if (outcome === "victoria") {
+    const honorA = Math.max(1, Math.round(winBase.honor * scaleA));
+    const gloryA = Math.max(1, Math.round(winBase.glory * scaleA));
+    return {
+      attacker: { honor: honorA, glory: gloryA, baseHonor: winBase.honor, baseGlory: winBase.glory, sizeScale: scaleA, victoryTier: winTier },
       defender: { honor: BATTLE_REWARDS.defeat.honor, glory: BATTLE_REWARDS.defeat.glory, baseHonor: BATTLE_REWARDS.defeat.honor, baseGlory: BATTLE_REWARDS.defeat.glory, sizeScale: scaleD, victoryTier: "defeat" },
     };
   }
 
   if (outcome === "derrota") {
-    const effScaleD = (nA === 0 && nD === 0) ? 1 : scaleD;
-    const honorD = Math.max(1, Math.round(winBase.honor * effScaleD));
-    const gloryD = Math.max(1, Math.round(winBase.glory * effScaleD));
+    const honorD = Math.max(1, Math.round(winBase.honor * scaleD));
+    const gloryD = Math.max(1, Math.round(winBase.glory * scaleD));
     return {
       attacker: { honor: BATTLE_REWARDS.defeat.honor, glory: BATTLE_REWARDS.defeat.glory, baseHonor: BATTLE_REWARDS.defeat.honor, baseGlory: BATTLE_REWARDS.defeat.glory, sizeScale: scaleA, victoryTier: "defeat" },
-      defender: { honor: honorD, glory: gloryD, baseHonor: winBase.honor, baseGlory: winBase.glory, sizeScale: effScaleD, victoryTier: winTier },
+      defender: { honor: honorD, glory: gloryD, baseHonor: winBase.honor, baseGlory: winBase.glory, sizeScale: scaleD, victoryTier: winTier },
     };
   }
 
-  // Empate
+  // Empate: honor reducido cuando un ejército muy superior no logra imponerse.
+  const drawHonorA = Math.max(1, Math.round(BATTLE_REWARDS.draw.honor * Math.min(1, scaleA)));
+  const drawHonorD = Math.max(1, Math.round(BATTLE_REWARDS.draw.honor * Math.min(1, scaleD)));
   return {
-    attacker: { honor: BATTLE_REWARDS.draw.honor, glory: BATTLE_REWARDS.draw.glory, baseHonor: BATTLE_REWARDS.draw.honor, baseGlory: BATTLE_REWARDS.draw.glory, sizeScale: scaleA, victoryTier: "draw" },
-    defender: { honor: BATTLE_REWARDS.draw.honor, glory: BATTLE_REWARDS.draw.glory, baseHonor: BATTLE_REWARDS.draw.honor, baseGlory: BATTLE_REWARDS.draw.glory, sizeScale: scaleD, victoryTier: "draw" },
+    attacker: { honor: drawHonorA, glory: BATTLE_REWARDS.draw.glory, baseHonor: BATTLE_REWARDS.draw.honor, baseGlory: BATTLE_REWARDS.draw.glory, sizeScale: scaleA, victoryTier: "draw" },
+    defender: { honor: drawHonorD, glory: BATTLE_REWARDS.draw.glory, baseHonor: BATTLE_REWARDS.draw.honor, baseGlory: BATTLE_REWARDS.draw.glory, sizeScale: scaleD, victoryTier: "draw" },
   };
 }
 
@@ -508,11 +517,14 @@ export function simulateBattle(attacker: BattleSide, defender: BattleSide): Batt
 
   const evalResult = evaluateBattleOutcome(lossA, lossD, attackerRetreated, defenderRetreated);
   const outcome = evalResult.outcome;
-  const crushingVictory = evalResult.crushingVictory;
+  // [P0 2026-12-12] Una victoria aplastante exige contingentes significativos en ambos bandos.
+  const crushingVictory = evalResult.crushingVictory
+    && Math.min(nA0, nD0) >= BATTLE_REWARDS.SIZE_SCALING.MIN_ARMY_SIZE;
   const loserLoss = evalResult.loserLoss;
   const winnerKingdomId = outcome === "victoria" ? attacker.kingdomId : outcome === "derrota" ? defender.kingdomId : null;
   const loserKingdomId = outcome === "victoria" ? defender.kingdomId : outcome === "derrota" ? attacker.kingdomId : null;
-  const rewards = battleRewards(outcome, crushingVictory);
+  // [P0 2026-12-12] Recompensas escaladas por tamaño relativo; sin premio en duelos diminutos.
+  const rewards = calculateBattleRewards(outcome, crushingVictory, nA0, nD0, loserLoss);
 
   const woundedA = splitWounded(casualtiesA, attacker.woundedRateBonus ?? 0);
   const woundedD = splitWounded(casualtiesD, defender.woundedRateBonus ?? 0);
@@ -536,7 +548,7 @@ export function simulateBattle(attacker: BattleSide, defender: BattleSide): Batt
   if (attackerRetreated) explanation.push("El atacante se retiró al superar el umbral de pérdidas o por moral insuficiente.");
   if (defenderRetreated) explanation.push("El defensor se retiró al superar el umbral de pérdidas o por moral insuficiente.");
   if (outcome === "empate") explanation.push("Pérdidas similares sin ventaja significativa: empate (P52).");
-  if (crushingVictory) explanation.push("El perdedor perdió más del 75 % de su ejército: victoria aplastante (P47) que habilita reclamar un territorio libre cercano (P48).");
+  if (crushingVictory) explanation.push("El perdedor perdió más del 75 % de su ejército: victoria aplastante (P47).");
 
   const buildSide = (side: BattleSide, initial: Composition, final: Composition, casualties: Composition, wounded: Composition, lossRatio: number, retreated: boolean, factors: SideFactors): SideResult => ({
     kingdomId: side.kingdomId,

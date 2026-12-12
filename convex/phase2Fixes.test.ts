@@ -64,7 +64,7 @@ afterEach(() => {
 });
 
 describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
-  test("rechaza desafío ACCEPTED con scheduledAt futuro, sin scheduledAt, FROZEN, REJECTED, EXPIRED, RESOLVED, reinos distintos y reutilización", async () => {
+  test("ningún estado autoriza una marcha PvP manual; el Parlamento resuelve en la fecha pactada", async () => {
     const t = createTestBackend();
     const atk = await foundKingdom(t, "p38-atk", "Reino Atacante");
     const def = await foundKingdom(t, "p38-def", "Reino Defensor");
@@ -108,7 +108,7 @@ describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
         cellId: defCapital,
         units: [{ unitType: "infanteria", level: 1, count: 100 }],
       })
-    ).rejects.toThrow(/aún no ha llegado la fecha y hora programadas/i);
+    ).rejects.toThrow(/Parlamento|congelado/i);
 
     // 2. Estado FROZEN no autoriza ataque manual
     await t.run(async (ctx) => {
@@ -120,7 +120,7 @@ describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
         cellId: defCapital,
         units: [{ unitType: "infanteria", level: 1, count: 100 }],
       })
-    ).rejects.toThrow(/FROZEN/i);
+    ).rejects.toThrow(/Parlamento|congelado/i);
 
     // 3. Desafío sin scheduledAt (corrupto/incompleto): rechazado
     await t.run(async (ctx) => {
@@ -132,7 +132,7 @@ describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
         cellId: defCapital,
         units: [{ unitType: "infanteria", level: 1, count: 100 }],
       })
-    ).rejects.toThrow(/programación temporal válida/i);
+    ).rejects.toThrow(/Parlamento|congelado/i);
 
     // 4. Desafío REJECTED: rechazado
     await t.run(async (ctx) => {
@@ -144,7 +144,7 @@ describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
         cellId: defCapital,
         units: [{ unitType: "infanteria", level: 1, count: 100 }],
       })
-    ).rejects.toThrow(/Procedimiento de Parlamento requerido \(P38\)/i);
+    ).rejects.toThrow(/Parlamento|congelado/i);
 
     // 5. Desafío EXPIRED: rechazado
     await t.run(async (ctx) => {
@@ -156,7 +156,7 @@ describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
         cellId: defCapital,
         units: [{ unitType: "infanteria", level: 1, count: 100 }],
       })
-    ).rejects.toThrow(/Procedimiento de Parlamento requerido \(P38\)/i);
+    ).rejects.toThrow(/Parlamento|congelado/i);
 
     // 6. Desafío entre reinos distintos (atk -> third, no def): rechazado al atacar a def
     await t.run(async (ctx) => {
@@ -179,9 +179,9 @@ describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
         cellId: defCapital,
         units: [{ unitType: "infanteria", level: 1, count: 100 }],
       })
-    ).rejects.toThrow(/Procedimiento de Parlamento requerido \(P38\)/i);
+    ).rejects.toThrow(/Parlamento|congelado/i);
 
-    // 7. Cuando llega scheduledAt en un desafío ACCEPTED válido: permite el ataque UNA SOLA VEZ y bloquea reutilización
+    // 7. Al llegar scheduledAt tampoco se lanza una marcha manual: resuelve el Parlamento.
     await t.run(async (ctx) => {
       await ctx.db.patch(created.challengeId, {
         status: "ACCEPTED",
@@ -191,38 +191,18 @@ describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
       });
     });
     vi.setSystemTime(accepted.scheduledAt + 1000);
-
-    const march1 = await atk.asUser.mutation(api.army.launchAttack, {
-      kingdomId: atk.kingdomId,
-      cellId: defCapital,
-      units: [{ unitType: "infanteria", level: 1, count: 150 }],
-    });
-    expect(march1.success).toBe(true);
-
-    // Intento inmediato de reutilizar el mismo desafío mientras marcha está activa: RECHAZADO
     await expect(
       atk.asUser.mutation(api.army.launchAttack, {
         kingdomId: atk.kingdomId,
         cellId: defCapital,
         units: [{ unitType: "infanteria", level: 1, count: 150 }],
       })
-    ).rejects.toThrow(/ya fue utilizado o resuelto/i);
+    ).rejects.toThrow(/Parlamento/i);
 
-    // Completar marcha -> marca desafío como RESOLVED -> sigue bloqueando reutilización
-    vi.setSystemTime(accepted.scheduledAt + 1000 + march1.durationSeconds * 1000 + 2000);
-    await t.mutation(internal.army.completeMarchScheduled, { marchId: march1.marchId });
-
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
     const challengeAfter = await t.run(async (ctx) => ctx.db.get(created.challengeId));
     expect(challengeAfter?.status).toBe("RESOLVED");
     expect(challengeAfter?.battleId).toBeDefined();
-
-    await expect(
-      atk.asUser.mutation(api.army.launchAttack, {
-        kingdomId: atk.kingdomId,
-        cellId: defCapital,
-        units: [{ unitType: "infanteria", level: 1, count: 100 }],
-      })
-    ).rejects.toThrow(/ya fue utilizado o resuelto/i);
   });
 
   test("conquista neutral adyacente sigue permitida sin Parlamento y resolución programada del Parlamento funciona", async () => {
@@ -237,9 +217,11 @@ describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
     await setBuilding(t, atk.kingdomId, "parlamento", 1);
     await setBuilding(t, def.kingdomId, "parlamento", 1);
 
+    const defTerritories = await def.asUser.query(api.territories.getKingdomTerritories, { kingdomId: def.kingdomId });
     await t.run(async (ctx) => {
       await ctx.db.insert("armyUnits", { kingdomId: atk.kingdomId, unitType: "infanteria", level: 1, count: 200 });
       await ctx.db.insert("armyUnits", { kingdomId: def.kingdomId, unitType: "infanteria", level: 1, count: 100 });
+      await ctx.db.insert("exploredTerritories", { kingdomId: atk.kingdomId, cellId: defTerritories.homeTerritoryId!, discoveredAt: T0 });
     });
 
     // Celda vecina inmediata de la capital regional y conocida por visión inicial

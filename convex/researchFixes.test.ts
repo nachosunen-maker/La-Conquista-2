@@ -135,7 +135,7 @@ afterEach(() => {
 // §2.1 MARCHAS REALES EN army:launchAttack
 // ============================================================================
 describe("§2.1 — Velocidad y duración real de marchas militares", () => {
-  test("launchAttack aplica logistics_2, logistics_5, spy_2 y exclusivas de velocidad más pasiva cultural", async () => {
+  test("la duración de marcha aplica logistics_2, logistics_5, spy_2 y exclusivas de velocidad más pasiva cultural", async () => {
     const t = createTestBackend();
     const def = await foundKingdom(t, "u-march-def", "Defensor Llano", "ingleses");
     await seedBuildings(t, def.kingdomId, { castillo: 5, parlamento: 1 });
@@ -209,12 +209,13 @@ describe("§2.1 — Velocidad y duración real de marchas militares", () => {
         });
       });
       await atk.asUser.mutation(api.economy.settleKingdomEconomy, { kingdomId: atk.kingdomId });
-      const res = await atk.asUser.mutation(api.army.launchAttack, {
+      const preview = await atk.asUser.query(api.territories.previewArmyMarchPlan, {
         kingdomId: atk.kingdomId,
-        cellId: defHome.homeTerritoryId!,
-        units: [{ unitType: "infanteria", level: 1, count: 20 }],
+        targetCellId: defHome.homeTerritoryId!,
+        composition: { infanteria: 20 },
       });
-      return res.durationSeconds;
+      expect(preview.success).toBe(true);
+      return preview.plan.durationSeconds;
     };
 
     const durBase = await runAttackDurationFor("atk-base", "romanos", []);
@@ -517,6 +518,7 @@ describe("§3.1, §3.2 y §3.3 — Paridad Parlamento/Ejército, moralBase únic
       await ctx.db.patch(def.kingdomId, { homeTerritoryId: "3,0" });
       await ctx.db.insert("armyUnits", { kingdomId: atk.kingdomId, unitType: "caballeria", level: 1, count: 80 });
       await ctx.db.insert("armyUnits", { kingdomId: def.kingdomId, unitType: "infanteria", level: 1, count: 40 });
+      await ctx.db.insert("exploredTerritories", { kingdomId: atk.kingdomId, cellId: "3,0", discoveredAt: T0 });
     });
 
     await atk.asUser.mutation(api.economy.settleKingdomEconomy, { kingdomId: atk.kingdomId });
