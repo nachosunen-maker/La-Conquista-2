@@ -39,11 +39,13 @@ const getWorldMapCompactQuery = makeFunctionReference<"query">("territories:getW
 const getArmyStateQuery = makeFunctionReference<"query">("army:getArmyState");
 
 const startExplorationMutation = makeFunctionReference<"mutation">("territories:startExploration");
-const startSpyMissionMutation = makeFunctionReference<"mutation">("territories:startSpyMission");
-const resolvePendingExplorationsMutation = makeFunctionReference<"mutation">("territories:resolvePendingExplorations");
+// [P0 2026-12-12] Referencias a las funciones reales del servidor (contrato en
+// convex/uiContract.test.ts). La resolución de marchas es interna y programada
+// por el scheduler: la UI no la invoca, solo muestra el estado reactivo.
+const startSpyExplorationMutation = makeFunctionReference<"mutation">("territories:startSpyExploration");
+const resolveCompletedExplorationsMutation = makeFunctionReference<"mutation">("territories:resolveCompletedExplorations");
 const claimFreeTerritoryMutation = makeFunctionReference<"mutation">("territories:claimFreeTerritory");
-const launchArmyMarchMutation = makeFunctionReference<"mutation">("army:launchArmyMarch");
-const resolveArmyMarchMutation = makeFunctionReference<"mutation">("army:resolveArmyMarch");
+const launchAttackMutation = makeFunctionReference<"mutation">("army:launchAttack");
 
 interface ActiveExpeditionItem {
   expeditionId: string;
@@ -118,9 +120,8 @@ function ActiveActivitiesSection(props: {
   busy: boolean;
   onFocusCell: (cellId: string) => void;
   onResolveExpeditions: () => void;
-  onResolveMarch: (marchId: string) => void;
 }) {
-  const { expeditions, marches, isOwner, busy, onFocusCell, onResolveExpeditions, onResolveMarch } = props;
+  const { expeditions, marches, isOwner, busy, onFocusCell, onResolveExpeditions } = props;
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -207,20 +208,9 @@ function ActiveActivitiesSection(props: {
                   <Swords className="w-3.5 h-3.5 text-red-400 shrink-0" />
                   {m.isConquest ? "Marcha de conquista" : "Marcha militar"} ({m.cellId})
                 </button>
-                {ready && isOwner ? (
-                  <button
-                    type="button"
-                    onClick={() => onResolveMarch(m.marchId)}
-                    disabled={busy}
-                    className="px-2 py-0.5 rounded bg-red-900/50 hover:bg-red-800/60 border border-red-500/50 text-red-200 font-medium"
-                  >
-                    Resolver
-                  </button>
-                ) : (
-                  <span className="font-mono text-[#d8b4a6]">
-                    {ready ? "Llegada" : formatDuration(remainingSec)}
-                  </span>
-                )}
+                <span className="font-mono text-[#d8b4a6]">
+                  {ready ? "Llegada · resolución automática" : formatDuration(remainingSec)}
+                </span>
               </div>
               <div className="h-1.5 w-full rounded-full bg-[#241816] overflow-hidden">
                 <div className="h-full bg-red-500 transition-all" style={{ width: `${pct}%` }} />
@@ -241,11 +231,10 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   const armyState = useQuery(getArmyStateQuery, { kingdomId }) as ArmyStateSummary | undefined;
 
   const startExploration = useMutation(startExplorationMutation);
-  const startSpyMission = useMutation(startSpyMissionMutation);
-  const resolvePendingExplorations = useMutation(resolvePendingExplorationsMutation);
+  const startSpyExploration = useMutation(startSpyExplorationMutation);
+  const resolveCompletedExplorations = useMutation(resolveCompletedExplorationsMutation);
   const claimFreeTerritory = useMutation(claimFreeTerritoryMutation);
-  const launchArmyMarch = useMutation(launchArmyMarchMutation);
-  const resolveArmyMarch = useMutation(resolveArmyMarchMutation);
+  const launchAttack = useMutation(launchAttackMutation);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -266,7 +255,6 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
     arqueria: 0,
     asedio: 0,
   });
-  const [marchConquest, setMarchConquest] = useState(true);
 
   const radius = world?.radius ?? MAP.RADIUS;
   const worldSeed = world?.worldSeed ?? MAP.WORLD_SEED;
@@ -726,19 +714,19 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   const handleStartSpyMission = useCallback(
     (cellId: string) =>
       runAction(async () => {
-        await startSpyMission({ kingdomId, cellId });
+        await startSpyExploration({ kingdomId, cellId });
         return `Espías despachados hacia (${cellId}).`;
       }),
-    [kingdomId, runAction, startSpyMission]
+    [kingdomId, runAction, startSpyExploration]
   );
 
   const handleResolveExpeditions = useCallback(
     () =>
       runAction(async () => {
-        const res = (await resolvePendingExplorations({ kingdomId })) as { resolved?: number } | undefined;
-        return `Expediciones resueltas: ${res?.resolved ?? 0}.`;
+        const res = (await resolveCompletedExplorations({ kingdomId })) as { count?: number } | undefined;
+        return `Expediciones resueltas: ${res?.count ?? 0}.`;
       }),
-    [kingdomId, resolvePendingExplorations, runAction]
+    [kingdomId, resolveCompletedExplorations, runAction]
   );
 
   const handleClaimFreeTerritory = useCallback(
@@ -760,27 +748,16 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
         return;
       }
       void runAction(async () => {
-        await launchArmyMarch({
-          kingdomId,
-          targetCellId: cellId,
-          units,
-          isConquest: marchConquest,
-        });
+        // Firma real de army:launchAttack: { kingdomId, cellId, units }.
+        // Solo conquista neutral adyacente; el PvP va por el Parlamento.
+        await launchAttack({ kingdomId, cellId, units });
         setMarchUnits({ infanteria: 0, caballeria: 0, arqueria: 0, asedio: 0 });
-        return `Marcha militar enviada hacia (${cellId}).`;
+        return `Marcha de conquista neutral enviada hacia (${cellId}).`;
       });
     },
-    [kingdomId, launchArmyMarch, marchConquest, marchUnits, runAction]
+    [kingdomId, launchAttack, marchUnits, runAction]
   );
 
-  const handleResolveMarch = useCallback(
-    (marchId: string) =>
-      runAction(async () => {
-        await resolveArmyMarch({ kingdomId, marchId });
-        return "Marcha militar resuelta.";
-      }),
-    [kingdomId, resolveArmyMarch, runAction]
-  );
 
   const availableSpies = armyState?.spyCount ?? 0;
   const availableArmyTotal = armyState?.army?.totalActive ?? 0;
@@ -799,6 +776,22 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
     selectedCell !== null &&
     (world?.pendingClaims ?? 0) > 0 &&
     claimableAdjacentIds.has(selectedCell.cellId);
+
+  // [P0 2026-12-12] Marcha manual solo sobre tierra neutral explorada y
+  // adyacente a territorio propio (misma regla que valida el servidor).
+  // Contra un rival no se ofrece marcha: el combate PvP es pactado en el
+  // Parlamento.
+  const isSelectedRivalCell =
+    selectedCell !== null && selectedCell.state === "explored" && Boolean(selectedCell.ownerKingdomId);
+  const isSelectedNeutralAdjacent =
+    selectedCell !== null &&
+    selectedCell.state === "explored" &&
+    !selectedCell.ownerKingdomId &&
+    ownedCoords.some((c) => {
+      const dq = selectedCell.q - c.q;
+      const dr = selectedCell.r - c.r;
+      return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2 === 1;
+    });
 
   return (
     <section className="space-y-4">
@@ -1101,12 +1094,12 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
                       )}
 
                       {/* Marcha militar sobre territorio explorado no propio */}
-                      {isOwner && selectedCell.state === "explored" && (
+                      {isOwner && isSelectedNeutralAdjacent && (
                         <div className="bg-[#15100d] border border-[#3a241d] rounded-lg p-3 space-y-3">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-semibold text-[#f3cfc3] flex items-center gap-1.5">
                               <Swords className="w-3.5 h-3.5 text-red-400" />
-                              Enviar marcha militar
+                              Marcha de conquista neutral
                             </span>
                             <span className="text-[11px] text-[#b89f94]">
                               {availableArmyTotal} disponibles
@@ -1138,15 +1131,9 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
                             })}
                           </div>
 
-                          <label className="flex items-center gap-2 text-xs text-[#dfd0b0] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={marchConquest}
-                              onChange={(e) => setMarchConquest(e.target.checked)}
-                              className="rounded border-[#4a3b28]"
-                            />
-                            Orden de conquista (anexar si vence)
-                          </label>
+                          <p className="text-[11px] text-[#b89f94]">
+                            Tierra libre adyacente a tu dominio: al llegar, la marcha la anexa a tu reino.
+                          </p>
 
                           <button
                             type="button"
@@ -1158,6 +1145,31 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
                           </button>
                         </div>
                       )}
+
+                      {/* Territorio rival: sin marcha manual, combate pactado */}
+                      {isOwner && isSelectedRivalCell && (
+                        <div className="bg-[#15100d] border border-[#3a241d] rounded-lg p-3 space-y-1.5">
+                          <div className="text-xs font-semibold text-[#f3cfc3] flex items-center gap-1.5">
+                            <Swords className="w-3.5 h-3.5 text-red-400" />
+                            Territorio de {selectedCell.ownerName ?? "un reino rival"}
+                          </div>
+                          <p className="text-[11px] text-[#b89f94]">
+                            No se puede atacar sin más: el combate entre reinos se pacta en el Parlamento,
+                            con fecha de batalla y tiempo de preparación para ambos.
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Neutral explorado pero no adyacente */}
+                      {isOwner &&
+                        selectedCell.state === "explored" &&
+                        !selectedCell.ownerKingdomId &&
+                        !isSelectedNeutralAdjacent && (
+                          <p className="text-[11px] text-[#b89f94]">
+                            Tierra libre no adyacente a tu dominio: la marcha de conquista solo puede
+                            lanzarse sobre hexágonos contiguos a tu territorio.
+                          </p>
+                        )}
                     </div>
                   )}
                 </>
@@ -1266,7 +1278,6 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
           busy={busy}
           onFocusCell={centerOnCellId}
           onResolveExpeditions={handleResolveExpeditions}
-          onResolveMarch={handleResolveMarch}
         />
       )}
     </section>

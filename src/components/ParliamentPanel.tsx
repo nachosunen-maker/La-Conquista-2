@@ -95,7 +95,8 @@ interface LeaderboardState {
   serverTimeMs: number;
   rankings: Array<{
     rank: number;
-    kingdomId: string;
+    // Solo presente para el reino propio y rivales ya descubiertos en el mapa.
+    kingdomId: string | null;
     name: string;
     monarchName: string;
     civilization: string | null;
@@ -735,7 +736,7 @@ export function ParliamentPanel(props: {
               </thead>
               <tbody className="divide-y divide-[#2b2419]/50">
                 {leaderboard.rankings.map((r) => (
-                  <tr key={r.kingdomId} className={r.isPlayer ? 'bg-[#251e13] text-[#f0e8d4] font-semibold' : 'text-[#c7beac] hover:bg-[#18140f]'}>
+                  <tr key={r.kingdomId ?? `rank-${r.rank}`} className={r.isPlayer ? 'bg-[#251e13] text-[#f0e8d4] font-semibold' : 'text-[#c7beac] hover:bg-[#18140f]'}>
                     <td className="py-2 px-3 font-serif text-[#d4af37]">
                       {r.rank === 1 ? '🥇 1º' : r.rank === 2 ? '🥈 2º' : r.rank === 3 ? '🥉 3º' : `${r.rank}º`}
                     </td>

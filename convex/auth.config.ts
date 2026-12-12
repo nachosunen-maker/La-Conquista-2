@@ -1,11 +1,16 @@
 /**
  * Configuración de autenticación de Convex Auth (convex/auth.ts).
- * El emisor OIDC en el deployment festive-dodo-429 es https://festive-dodo-429.eu-west-1.convex.site.
+ *
+ * [P0 2026-12-12] El emisor OIDC sale de la variable de entorno del backend
+ * CONVEX_SITE_URL, sin URL hardcodeada: en Convex Cloud la define la propia
+ * plataforma y en el rack autoalojado debe definirse con la URL pública de
+ * acciones HTTP (p. ej. https://site.juego.ejemplo.es). Si falta, el login
+ * falla de forma visible en vez de validar contra un despliegue equivocado.
  */
 export default {
   providers: [
     {
-      domain: "https://festive-dodo-429.eu-west-1.convex.site",
+      domain: process.env.CONVEX_SITE_URL,
       applicationID: "convex",
     },
   ],

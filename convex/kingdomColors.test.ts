@@ -3,8 +3,8 @@ import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
 import { pickRandomUniqueColor } from "./kingdomColors";
+import { internal } from "./_generated/api";
 
-const ensureKingdomColorsRef = makeFunctionReference<"mutation">("kingdomColors:ensureKingdomColors");
 const getKingdomColorsRef = makeFunctionReference<"query">("kingdomColors:getKingdomColors");
 
 describe("SISTEMA DE COLORES ÚNICOS Y LEYENDA (Bloque 6)", () => {
@@ -37,7 +37,7 @@ describe("SISTEMA DE COLORES ÚNICOS Y LEYENDA (Bloque 6)", () => {
     });
 
     // Primera asignación
-    const res1 = (await t.mutation(ensureKingdomColorsRef, {})) as any;
+    const res1 = (await t.mutation(internal.kingdomColors.ensureKingdomColors, {})) as any;
     expect(res1.success).toBe(true);
     expect(res1.assignedCount).toBe(3);
 
@@ -54,14 +54,14 @@ describe("SISTEMA DE COLORES ÚNICOS Y LEYENDA (Bloque 6)", () => {
     expect(colors.size).toBe(3);
 
     // Segunda asignación (idempotente)
-    const res2 = (await t.mutation(ensureKingdomColorsRef, {})) as any;
+    const res2 = (await t.mutation(internal.kingdomColors.ensureKingdomColors, {})) as any;
     expect(res2.assignedCount).toBe(0);
 
     const kingdom1After = await t.run(async (ctx) => await ctx.db.get(k1));
     expect(kingdom1After!.color).toBe(kingdom1!.color); // Inmutable
   });
 
-  test("3. getKingdomColors devuelve la leyenda cartográfica completa con conteo de provincias", async () => {
+  test("3. getKingdomColors devuelve la leyenda del propio reino con conteo de provincias", async () => {
     const t = convexTest(schema);
 
     const kId = await t.run(async (ctx) => {
@@ -71,7 +71,7 @@ describe("SISTEMA DE COLORES ÚNICOS Y LEYENDA (Bloque 6)", () => {
       return id;
     });
 
-    const legend = (await t.query(getKingdomColorsRef, {})) as any;
+    const legend = (await t.withIdentity({ subject: "u_legend" }).query(getKingdomColorsRef, { kingdomId: kId })) as any;
     expect(legend[String(kId)]).toBeDefined();
     expect(legend[String(kId)].name).toBe("Imperio del Sol");
     expect(legend[String(kId)].color).toBe("#e11d48");

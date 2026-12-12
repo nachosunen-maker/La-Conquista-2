@@ -8,8 +8,10 @@
  * profesiones (P13, M-07), tope de almacén (M-06), gloria (M-01) y mercenarios (M-02).
  *
  * Principio: el mismo intervalo procesado una vez o en varias reconexiones
- * produce el mismo resultado; las tasas se evalúan con el estado inicial del
- * intervalo y se integran analíticamente.
+ * produce el mismo resultado. [P0 2026-12-12] Para cumplirlo, la liquidación
+ * se segmenta en pasos de máximo 1 día (ver simulateExtendedEconomy): dentro
+ * de cada segmento las tasas se evalúan con su estado inicial, y población,
+ * consumo y fases de inanición se recalculan entre segmentos.
  */
 import {
   simulateEconomicProgress,
@@ -328,7 +330,7 @@ function daysInPhase3(secondsBefore: number, secondsAfter: number): number {
 /** Re-exportación de PROFESSION_BUILDING_CAPACITY (definida en balanceConfig.ts) por compatibilidad. */
 export { PROFESSION_BUILDING_CAPACITY };
 
-export function simulateExtendedEconomy(input: ExtendedEconomyInput): ExtendedEconomyResult {
+function simulateExtendedEconomySegment(input: ExtendedEconomyInput): ExtendedEconomyResult {
   const state = input.kingdomState;
   const elapsedSeconds = Math.max(0, input.now - state.lastUpdated) / 1000;
   const elapsedDays = elapsedSeconds / SECONDS_PER_GAME_YEAR;
@@ -590,4 +592,128 @@ export function seasonAt(nowMs: number, order: readonly string[], msPerYear: num
   const index = Math.min(order.length - 1, Math.floor(fraction * order.length));
   const progress = fraction * order.length - index;
   return { index, id: order[index], progress };
+}
+
+/**
+ * [P0 2026-12-12] Liquidación segmentada en pasos de máximo 1 día.
+ *
+ * Sin segmentar, un intervalo largo evaluaba consumo/producción con la
+ * población inicial durante todo el periodo: liquidar 10 días de golpe
+ * daba comida a tope y liquidar a diario daba 0. Segmentando, partir o
+ * no partir el intervalo converge (la reconexión diaria equivale a pasos
+ * de 1 día). Cada segmento encadena población, trabajadores, oficios,
+ * recursos, felicidad, gloria, inanición y fracciones residuales.
+ *
+ * Límites restantes (documentados en la auditoría): el multiplicador de
+ * bonus temporal y los modificadores de tecnología/edificios se evalúan
+ * con el valor vigente al liquidar para todo el intervalo (un bonus que
+ * caduca a mitad de periodo no se prorratea por segmento, porque la
+ * entrada solo trae el multiplicador ya calculado), y las colas vencidas
+ * (obras/entrenamientos/investigaciones) se completan antes de liquidar
+ * en settleRelationalKingdomEconomy, con efecto desde el inicio.
+ */
+export function simulateExtendedEconomy(input: ExtendedEconomyInput): ExtendedEconomyResult {
+  const startMs = input.kingdomState.lastUpdated;
+  const totalMs = Math.max(0, input.now - startMs);
+  const segmentMs = SECONDS_PER_GAME_YEAR * 1000; // 1 día real = 1 año de juego
+  if (totalMs <= segmentMs) return simulateExtendedEconomySegment(input);
+
+  let state: KingdomState = input.kingdomState;
+  let happiness = input.happiness;
+  let starvationSeconds = input.starvationSeconds;
+  let birthFraction = input.birthFraction;
+  let deathFraction = input.deathFraction;
+  let desertionFraction = input.desertionFraction;
+  let glory = input.glory;
+  let militaryPersonnel = input.militaryPersonnel;
+
+  let first: ExtendedEconomyResult | null = null;
+  let last: ExtendedEconomyResult | null = null;
+  let taxesCollected = 0;
+  let militaryDesertion = 0;
+  let restFatigueDelta = 0;
+  let births = 0;
+  let deaths = 0;
+  let starvationSecondsThisInterval = 0;
+  const wastedByStorage: KingdomResources = { gold: 0, wood: 0, stone: 0, iron: 0, food: 0 };
+  const jobDeductions: Record<string, number> = {};
+
+  for (let segmentStart = startMs; segmentStart < input.now; segmentStart += segmentMs) {
+    const segmentEnd = Math.min(input.now, segmentStart + segmentMs);
+    const result = simulateExtendedEconomySegment({
+      ...input,
+      kingdomState: state,
+      now: segmentEnd,
+      happiness,
+      starvationSeconds,
+      birthFraction,
+      deathFraction,
+      desertionFraction,
+      glory,
+      militaryPersonnel,
+    });
+    if (!first) first = result;
+    last = result;
+    taxesCollected += result.taxesCollected;
+    militaryDesertion += result.militaryDesertion;
+    restFatigueDelta += result.restFatigueDelta;
+    births += result.population.births;
+    deaths += result.population.deaths;
+    starvationSecondsThisInterval += result.starvation.secondsThisInterval;
+    for (const resource of ["gold", "wood", "stone", "iron", "food"] as const) {
+      wastedByStorage[resource] += result.wastedByStorage[resource];
+    }
+    for (const [job, count] of Object.entries(result.population.jobDeductions)) {
+      jobDeductions[job] = (jobDeductions[job] ?? 0) + count;
+    }
+
+    // Encadenar el estado al siguiente segmento.
+    state = {
+      ...state,
+      // La deserción sale del censo (en settle se resta tras parchear
+      // totalAfter; aquí solo se refleja para el siguiente segmento).
+      population: Math.max(0, result.population.totalAfter - result.militaryDesertion),
+      unassignedCivil: result.population.availableAfter,
+      workers: result.population.updatedWorkers,
+      jobCounts: result.population.updatedJobCounts ?? state.jobCounts,
+      regularSoldiers: Math.max(0, state.regularSoldiers - result.militaryDesertion),
+      resources: result.updatedResources,
+      lastUpdated: segmentEnd,
+    };
+    happiness = result.happiness.after;
+    starvationSeconds = result.starvation.secondsAfter;
+    birthFraction = result.population.birthFraction;
+    deathFraction = result.population.deathFraction;
+    desertionFraction = result.population.desertionFraction;
+    glory = result.glory.after;
+    militaryPersonnel = Math.max(0, militaryPersonnel - result.militaryDesertion);
+  }
+
+  const head = first!;
+  const tail = last!;
+  return {
+    ...tail,
+    elapsedSeconds: totalMs / 1000,
+    elapsedDays: totalMs / 1000 / SECONDS_PER_GAME_YEAR,
+    taxesCollected,
+    wastedByStorage,
+    starvation: {
+      secondsBefore: head.starvation.secondsBefore,
+      secondsAfter: tail.starvation.secondsAfter,
+      secondsThisInterval: starvationSecondsThisInterval,
+      phaseBefore: head.starvation.phaseBefore,
+      phaseAfter: tail.starvation.phaseAfter,
+    },
+    population: {
+      ...tail.population,
+      totalBefore: head.population.totalBefore,
+      births,
+      deaths,
+      jobDeductions,
+    },
+    happiness: { before: head.happiness.before, after: tail.happiness.after, dailyDelta: tail.happiness.dailyDelta },
+    militaryDesertion,
+    restFatigueDelta,
+    glory: { before: head.glory.before, after: tail.glory.after, moraleBonus: tail.glory.moraleBonus },
+  };
 }

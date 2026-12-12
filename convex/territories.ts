@@ -4138,6 +4138,13 @@ export const previewArmyMarchPlan = query({
   handler: async (ctx, args) => {
     const kingdom = await ctx.db.get(args.kingdomId);
     if (!kingdom) throw new Error("Reino no encontrado.");
+    // [P0 niebla 2026-12-12] La previsualización revela la capital exacta:
+    // solo el propietario (o lectura del reino demo, patrón habitual).
+    const identity = await ctx.auth.getUserIdentity();
+    const isDemoRead = kingdom.userId === DEMO_USER_ID;
+    if (!isDemoRead && !isKingdomOwner(kingdom.userId, identity?.subject)) {
+      throw new Error("No autorizado: solo puede previsualizar marchas de su propio reino.");
+    }
     const homeCoord = await readHomeCoord(ctx, args.kingdomId);
     if (!homeCoord) throw new Error("El reino no tiene territorio principal asignado.");
 

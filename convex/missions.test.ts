@@ -112,7 +112,10 @@ describe("Misiones progresivas: detección y recompensa automáticas, una sola v
     expect(missionsClaimed.history.map((h: any) => h.progressId)).toEqual(["s1_castillo2"]);
 
     const afterClaim = await resourcesOf(t, kingdomId);
-    expect(afterClaim.stone).toBe(resourcesAfterFinish.stone + reward.resources!.stone);
+    // [P0 2026-12-12] Cobrar liquida primero: además de la recompensa entra
+    // la producción de piedra acumulada desde la última liquidación.
+    expect(afterClaim.stone).toBeGreaterThanOrEqual(resourcesAfterFinish.stone + reward.resources!.stone);
+    expect(afterClaim.stone).toBeLessThan(resourcesAfterFinish.stone + reward.resources!.stone + 10);
     const kingdom = (await t.run(async (ctx) => await ctx.db.get(kingdomId))) as any;
     expect(kingdom!.honor).toBe(reward.honor);
 

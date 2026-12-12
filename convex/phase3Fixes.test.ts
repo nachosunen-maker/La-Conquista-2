@@ -694,7 +694,8 @@ describe("Fase 3 — Bloque D: Privacidad del mapa, orden de autorización y equ
     expect(capBFull?.isHome).toBe(false);
     expect(ownCompact.visibleCells.find((c) => c.cellId === capitalB)).toBeUndefined();
 
-    // 5. Descubrimiento mediante espionaje real (requestEspionageReport): revela territorios del objetivo en ambas consultas de forma idéntica
+    // 5. [P0 niebla] El espionaje NO descubre: sin descubrimiento previo se rechaza;
+    // tras descubrir la capital explorando, el informe funciona pero no revela más territorio
     await t.run(async (ctx) => {
       await ctx.db.insert("technologyProgress", {
         kingdomId: kA.kingdomId,
@@ -705,6 +706,24 @@ describe("Fase 3 — Bloque D: Privacidad del mapa, orden de autorización y equ
       await ctx.db.insert("armyUnits", { kingdomId: kA.kingdomId, unitType: "espia", level: 1, count: 2, isSpy: true });
       const res = await ctx.db.query("resources").filter((q) => q.eq(q.field("kingdomId"), kA.kingdomId)).first();
       if (res) await ctx.db.patch(res._id, { gold: 5000 });
+    });
+
+    await expect(
+      kA.asUser.mutation(api.parliament.requestEspionageReport, {
+        kingdomId: kA.kingdomId,
+        targetKingdomId: kB.kingdomId,
+        spiesCount: 1,
+      })
+    ).rejects.toThrow(/descubrir ese reino/i);
+
+    // Descubrimiento legítimo: la capital de B queda cartografiada por exploración
+    await t.run(async (ctx) => {
+      await ctx.db.insert("exploredTerritories", {
+        kingdomId: kA.kingdomId,
+        cellId: capitalB,
+        discoveredAt: T0,
+        discoveryNote: "Capital rival cartografiada por expedición.",
+      });
     });
 
     const spyReport = await kA.asUser.mutation(api.parliament.requestEspionageReport, {

@@ -41,6 +41,20 @@ import {
 } from "./parliament";
 import { BATTLE_REWARDS, MORALE, PARLIAMENT, TECH_EFFECT_CAPS } from "./balanceConfig";
 
+/**
+ * [P0 bots 2026-12-12] Solo los 10 bots activos (5 permanentes + 5 rotatorios
+ * de la semana) pueden espiarse o combatirse; el resto del catálogo rotatorio
+ * no es alcanzable por llamada directa a la API.
+ */
+function requireActiveBot(botId: string): BotDefinition {
+  const bot = getBotById(botId);
+  if (!bot) throw new Error(`Bot militar "${botId}" no encontrado.`);
+  if (!getAllActiveBots(Date.now()).some((active) => active.id === bot.id)) {
+    throw new Error(`Bot militar "${botId}" no está activo esta semana.`);
+  }
+  return bot;
+}
+
 export const listBots = query({
   args: { kingdomId: v.id("kingdoms") },
   handler: async (ctx, args) => {
@@ -154,8 +168,7 @@ export const requestBotEspionage = mutation({
   },
   handler: async (ctx, args) => {
     const { kingdom, userId } = await requireOwner(ctx, args.kingdomId);
-    const bot = getBotById(args.botId);
-    if (!bot) throw new Error(`Bot militar "${args.botId}" no encontrado.`);
+    const bot = requireActiveBot(args.botId);
 
     const completedTech = await readCompletedTechnologyIds(ctx, args.kingdomId);
     const techModifiers = computeTechnologyModifiers(completedTech);
@@ -215,8 +228,7 @@ export const attackBot = mutation({
   },
   handler: async (ctx, args) => {
     await requireOwner(ctx, args.kingdomId);
-    const bot = getBotById(args.botId);
-    if (!bot) throw new Error(`Bot militar "${args.botId}" no encontrado.`);
+    const bot = requireActiveBot(args.botId);
 
     // [P0 2026-12-12] Reglas de acceso y anti-farmeo también en servidor.
     const buildings = await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect();

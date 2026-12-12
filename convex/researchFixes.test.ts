@@ -1121,6 +1121,15 @@ describe("§7 — Ampliación de 56 tecnologías (191 totales), niveles 6–8, 3
     });
     expect(botEsp.cost).toBe(150);
 
+    // [P0 niebla] El objetivo debe estar descubierto antes de espiarlo
+    const targetHome = await kTarget.asUser.mutation(api.territories.ensureMyHomeTerritory, { kingdomId: kTarget.kingdomId });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("exploredTerritories", {
+        kingdomId: kSpy.kingdomId,
+        cellId: targetHome.homeTerritoryId!,
+        discoveredAt: T0,
+      });
+    });
     const rivalEsp = await kSpy.asUser.mutation(api.parliament.requestEspionageReport, {
       kingdomId: kSpy.kingdomId,
       targetKingdomId: kTarget.kingdomId,

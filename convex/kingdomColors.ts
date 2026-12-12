@@ -2,8 +2,10 @@
  * LA CONQUISTA — SISTEMA DE COLORES ÚNICOS PARA REINOS (Bloque 6)
  * Generador y asignador autoritativo de colores únicos y persistentes por reino.
  */
-import { mutation, query, type MutationCtx } from "./_generated/server";
+import { internalMutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
+import { DEMO_USER_ID, isKingdomOwner } from "./kingdomAccess";
 
 // Paleta de 64 colores altamente contrastados, vivos y legibles sobre terreno medieval
 export const KINGDOM_COLOR_PALETTE: readonly string[] = [
@@ -142,9 +144,12 @@ export async function ensureAllKingdomsHaveColors(ctx: MutationCtx): Promise<num
 }
 
 /**
- * Mutación autoritativa para asignar colores únicos a todos los reinos existentes en la base de datos.
+ * Asigna colores únicos a todos los reinos existentes.
+ * [P0 niebla 2026-12-12] Interna: ya no es una mutación pública invocable
+ * por clientes anónimos. La asignación normal ocurre al fundar; esto queda
+ * como herramienta de servidor/mantenimiento.
  */
-export const ensureKingdomColors = mutation({
+export const ensureKingdomColors = internalMutation({
   args: {},
   handler: async (ctx) => {
     const assignedCount = await ensureAllKingdomsHaveColors(ctx);
@@ -163,24 +168,67 @@ export const ensureKingdomColors = mutation({
 });
 
 /**
- * Consulta de la leyenda cartográfica y mapa de colores de reinos.
+ * Celdas conocidas por un reino (propias + exploradas), sin importar
+ * territories.ts para no crear un ciclo de imports con este módulo.
+ */
+async function readKnownCellIdsForColors(ctx: QueryCtx, kingdomId: Id<"kingdoms">): Promise<Set<string>> {
+  const [owned, explored] = await Promise.all([
+    ctx.db.query("territories").withIndex("by_owner", (q) => q.eq("ownerKingdomId", kingdomId)).collect(),
+    ctx.db.query("exploredTerritories").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect(),
+  ]);
+  const known = new Set<string>();
+  for (const cell of owned) known.add(cell.cellId);
+  for (const record of explored) known.add(record.cellId);
+  return known;
+}
+
+/**
+ * Leyenda cartográfica de colores.
+ * [P0 niebla 2026-12-12] Requiere sesión y solo incluye el propio reino y
+ * los rivales descubiertos (alguna celda suya conocida); el conteo es de
+ * celdas visibles, no del total real del rival. Sin kingdomId se resuelve
+ * el reino del solicitante; si no tiene, la leyenda va vacía.
  */
 export const getKingdomColors = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { kingdomId: v.optional(v.id("kingdoms")) },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    let viewerKingdomId = args.kingdomId;
+    if (viewerKingdomId) {
+      const viewer = await ctx.db.get(viewerKingdomId);
+      if (!viewer) throw new Error("Reino no encontrado.");
+      const isDemoRead = viewer.userId === DEMO_USER_ID;
+      if (!isDemoRead && !isKingdomOwner(viewer.userId, identity?.subject)) {
+        throw new Error("No autorizado: solo puede consultar la leyenda desde su propio reino.");
+      }
+    } else {
+      if (!identity?.subject) throw new Error("No autorizado: inicia sesión para consultar la leyenda de colores.");
+      const userKingdom = await ctx.db
+        .query("kingdoms")
+        .withIndex("by_user_id", (q) => q.eq("userId", identity.subject))
+        .first();
+      if (!userKingdom) return {};
+      viewerKingdomId = userKingdom._id;
+    }
+
+    const knownCellIds = await readKnownCellIdsForColors(ctx, viewerKingdomId);
     const kingdoms = await ctx.db.query("kingdoms").collect();
     const territories = await ctx.db.query("territories").collect();
 
     const result: Record<string, { id: string; name: string; monarchName?: string; color: string; territoryCount: number }> = {};
 
     for (const k of kingdoms) {
-      const ownedCount = territories.filter((t) => t.ownerKingdomId && String(t.ownerKingdomId) === String(k._id)).length;
+      const ownedCells = territories.filter((t) => t.ownerKingdomId && String(t.ownerKingdomId) === String(k._id));
+      const isViewer = k._id === viewerKingdomId;
+      const visibleCells = isViewer ? ownedCells : ownedCells.filter((t) => knownCellIds.has(t.cellId));
+      const discovered = isViewer || visibleCells.length > 0 || (k.homeTerritoryId ? knownCellIds.has(k.homeTerritoryId) : false);
+      if (!discovered) continue;
       result[String(k._id)] = {
         id: String(k._id),
         name: k.name,
         monarchName: k.monarchName,
         color: k.color ?? "#d4af37",
-        territoryCount: ownedCount,
+        territoryCount: visibleCells.length,
       };
     }
 

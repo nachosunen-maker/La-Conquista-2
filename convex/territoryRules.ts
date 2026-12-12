@@ -2055,6 +2055,11 @@ export function canClaimTerritory(input: {
   if (!Number.isInteger(input.pendingClaims) || input.pendingClaims < 1) {
     return { success: false, error: "No tienes reclamaciones territoriales pendientes; se obtienen con victorias aplastantes (P47)." };
   }
+  // [P0 niebla 2026-12-12] Explorado ANTES que propietario: una celda en
+  // niebla da el mismo error esté ocupada o libre (sin oráculo de ocupación).
+  if (input.exploredCellIds && !input.exploredCellIds.has(input.target.cellId)) {
+    return { success: false, error: "Debes explorar y cartografiar este territorio antes de poder reclamarlo (P22/P49)." };
+  }
   if (input.target.ownerKingdomId) {
     return { success: false, error: "El territorio ya tiene propietario; no se arrebatan territorios ocupados (P48)." };
   }
@@ -2064,9 +2069,6 @@ export function canClaimTerritory(input: {
       success: false,
       error: capCheck.error ?? `Has alcanzado el límite máximo de ${maxTerritories} territorios por reino (actuales: ${ownedCount}).`,
     };
-  }
-  if (input.exploredCellIds && !input.exploredCellIds.has(input.target.cellId)) {
-    return { success: false, error: "Debes explorar y cartografiar este territorio antes de poder reclamarlo (P22/P49)." };
   }
   if (input.ownedCells.length === 0) {
     return { success: false, error: "El reino no tiene territorio principal desde el que reclamar." };

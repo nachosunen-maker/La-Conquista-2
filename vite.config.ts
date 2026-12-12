@@ -20,17 +20,24 @@ function getLocalEnvUrl(): string | undefined {
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const fileUrl = getLocalEnvUrl();
-  const env = loadEnv(mode, process.cwd(), '');
-  const defaultConvexUrl = 'https://festive-dodo-429.eu-west-1.convex.cloud';
-  const convexUrl = fileUrl || env.VITE_CONVEX_URL || defaultConvexUrl;
-  const defaultGoogleClientId = '198291664207-573hkldm168ltr0h5rscs0k8iooilqul.apps.googleusercontent.com';
-  const googleClientId = env.VITE_GOOGLE_CLIENT_ID || defaultGoogleClientId;
+  // Solo variables VITE_*: el proceso de build no debe cargar secretos del backend.
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  // [P0 2026-12-12] Sin URL cloud de reserva ni Google Client ID: el acceso
+  // es nombre+contraseña. Si falta VITE_CONVEX_URL el build falla
+  // visiblemente en vez de conectar en silencio con el despliegue antiguo
+  // (riesgo de split-brain entre rack y nube).
+  const convexUrl = fileUrl || env.VITE_CONVEX_URL;
+  if (!convexUrl) {
+    throw new Error(
+      'Falta VITE_CONVEX_URL: define la URL pública de la API de Convex ' +
+        '(p. ej. https://api.juego.ejemplo.es) en el entorno de build o en .env.local.'
+    );
+  }
 
   return {
     plugins: [react(), tailwindcss()],
     define: {
       'import.meta.env.VITE_CONVEX_URL': JSON.stringify(convexUrl),
-      'import.meta.env.VITE_GOOGLE_CLIENT_ID': JSON.stringify(googleClientId),
     },
     server: {
       port: 3000,

@@ -164,11 +164,16 @@ export function runBattleValidationTests(): BattleTestResult[] {
       details: `Resultado ${eliteWins.outcome}; pérdidas élite ${(eliteWins.attacker.lossRatio * 100).toFixed(1)} % frente a reclutas ${(eliteWins.defender.lossRatio * 100).toFixed(1)} %; honor ${eliteWins.honorAwarded.attacker}/${eliteWins.honorAwarded.defender}`,
     },
     {
-      test: "B-01: con k = 0,40 la superioridad abrumadora fuerza la retirada (70 %) y es victoria aplastante (>75 %, P47) con +50 honor",
+      // [P0 2026-12-12] Recompensa escalada por tamaño relativo: aplastar a un
+      // ejército muy inferior (5.000 vs 300) ya no da el honor plano +50.
+      // Escala = sqrt(300/5000) redondeada a 0,24 → honor 12, gloria 7.
+      test: "B-01: con k = 0,40 la superioridad abrumadora fuerza la retirada (70 %) y es victoria aplastante (>75 %, P47) con honor/gloria escalados (12/7, no +50/+30 planos)",
       passed: crushing.outcome === "victoria" && crushing.defender.retreated && crushing.defender.lossRatio > COMBAT.CRUSHING_VICTORY_LOSS_RATIO &&
         crushing.crushingVictory && crushing.defender.lossRatio <= maxLossCeiling + 1e-9 &&
-        crushing.honorAwarded.attacker === BATTLE_REWARDS.crushingVictory.honor && crushing.gloryAwarded.attacker === BATTLE_REWARDS.crushingVictory.glory,
-      details: `Pérdidas del pequeño ${(crushing.defender.lossRatio * 100).toFixed(1)} % (techo ${(maxLossCeiling * 100).toFixed(1)} %); retirada ${crushing.defender.retreated}; aplastante ${crushing.crushingVictory}; rondas ${crushing.rounds.length}`,
+        crushing.honorAwarded.attacker === Math.round(BATTLE_REWARDS.crushingVictory.honor * 0.24) &&
+        crushing.gloryAwarded.attacker === Math.round(BATTLE_REWARDS.crushingVictory.glory * 0.24) &&
+        crushing.honorAwarded.attacker < BATTLE_REWARDS.crushingVictory.honor,
+      details: `Pérdidas del pequeño ${(crushing.defender.lossRatio * 100).toFixed(1)} % (techo ${(maxLossCeiling * 100).toFixed(1)} %); retirada ${crushing.defender.retreated}; aplastante ${crushing.crushingVictory}; rondas ${crushing.rounds.length}; honor/gloria ${crushing.honorAwarded.attacker}/${crushing.gloryAwarded.attacker}`,
     },
     {
       test: "Moral inferior a 20 fuerza la retirada tras la primera ronda (D-30)",

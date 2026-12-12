@@ -194,13 +194,9 @@ export const executeResourceExchange = mutation({
     // 5. Liquidación económica previa para obtener saldos reales y tope de almacén
     const settled = await settleRelationalKingdomEconomy(ctx, kingdom, callerUserId, Date.now());
 
-    const currentResources: Record<MarketResourceType, number> = {
-      gold: settled.resources.gold,
-      wood: settled.resources.wood,
-      stone: settled.resources.stone,
-      iron: settled.resources.iron,
-      food: settled.settlement.updatedFood ?? settled.resources.food,
-    };
+    // [P0 2026-12-12] Mismo patrón de foto obsoleta: operar sobre los
+    // saldos liquidados, no sobre la foto anterior a la liquidación.
+    const currentResources: Record<MarketResourceType, number> = { ...settled.settledResources };
 
     // 6. Validación de saldo disponible
     const availableFrom = currentResources[fromRes];

@@ -92,6 +92,20 @@ export function dailyMissionProgressId(missionId: string, dayKey: string): strin
   return `daily:${missionId}:${dayKey}`;
 }
 
+/**
+ * [P0 2026-12-12] Parsea estrictamente `daily:<id>:<AAAA-MM-DD>`.
+ * La fecha forma parte de la identidad de la misión diaria: sin validarla,
+ * un cliente podía finalizar/cobrar la misma misión con fechas inventadas.
+ */
+export function parseDailyMissionProgressId(progressId: string): { missionId: string; dayKey: string } | null {
+  const match = /^daily:([^:]+):(\d{4}-\d{2}-\d{2})$/.exec(progressId);
+  if (!match) return null;
+  const [, missionId, dayKey] = match;
+  const parsed = new Date(`${dayKey}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== dayKey) return null;
+  return { missionId, dayKey };
+}
+
 export function stageProgressId(stage: number): string {
   return `stage:${stage}`;
 }
@@ -257,9 +271,12 @@ export function findMissionDetails(progressId: string, dayKey: string, civilizat
     };
   }
   if (progressId.startsWith("daily:")) {
-    const parts = progressId.split(":");
-    const missionId = parts[1];
-    const mission = selectDailyMissions(dayKey).find((m) => m.id === missionId);
+    // [P0 2026-12-12] Solo es finalizable la diaria de HOY: la fecha del
+    // progressId debe coincidir con el día actual y la misión debe estar
+    // en la selección de hoy.
+    const parsed = parseDailyMissionProgressId(progressId);
+    if (!parsed || parsed.dayKey !== dayKey) return null;
+    const mission = selectDailyMissions(dayKey).find((m) => m.id === parsed.missionId);
     if (!mission) return null;
     return {
       title: mission.title,
@@ -296,3 +313,29 @@ export function findMissionDetails(progressId: string, dayKey: string, civilizat
   return null;
 }
 
+
+/**
+ * [P0 2026-12-12] Detalles para COBRAR una misión ya finalizada.
+ * A diferencia de findMissionDetails (finalizar), una diaria finalizada
+ * legítimamente ayer debe poder cobrarse hoy aunque ya no esté en la
+ * selección de hoy: la recompensa se busca en el catálogo por id.
+ * La legitimidad de la fecha la garantiza el llamante comprobando que
+ * el día de `completedAt` coincide con la fecha del progressId; sin un
+ * registro de finalización no hay cobro posible.
+ */
+export function findClaimableMissionDetails(progressId: string, civilization?: string | null): { title: string; description: string; reward: MissionReward; kind: string; stage?: number } | null {
+  if (progressId.startsWith("daily:")) {
+    const parsed = parseDailyMissionProgressId(progressId);
+    if (!parsed) return null;
+    const mission = MISSIONS.DAILY.CATALOG.find((m) => m.id === parsed.missionId);
+    if (!mission) return null;
+    return {
+      title: mission.title,
+      description: mission.description,
+      reward: mission.reward,
+      kind: "daily",
+    };
+  }
+  // Etapas, premios de etapa y secretas no dependen del día.
+  return findMissionDetails(progressId, "", civilization);
+}

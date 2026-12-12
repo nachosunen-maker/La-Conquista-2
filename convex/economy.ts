@@ -502,7 +502,7 @@ function legacyKingdomResponse(kingdom: any, state: any) {
     unassignedCivil: adapted.kingdomState.unassignedCivil,
     resources: {
       ...adapted.kingdomState.resources,
-      food: state.settlement?.updatedFood ?? state.resources.food,
+      food: state.settledResources?.food ?? state.settlement?.updatedFood ?? state.resources.food,
     },
     lastUpdated: state.settlement?.effectiveTimeMs ?? state.resources.lastUpdated,
   };
@@ -672,13 +672,8 @@ export const syncKingdom = mutation({
     const settled = await settleRelationalKingdomEconomy(ctx, kingdom, callerUserId, Date.now());
     return {
       kingdomId: args.kingdomId,
-      resources: {
-        gold: settled.resources.gold,
-        wood: settled.resources.wood,
-        stone: settled.resources.stone,
-        iron: settled.resources.iron,
-        food: settled.settlement.updatedFood,
-      },
+      // [P0 2026-12-12] Estado liquidado, no la foto anterior a liquidar.
+      resources: { ...settled.settledResources },
       elapsedSeconds: settled.settlement.elapsedSeconds,
       dailyNetFood: settled.settlement.dailyNetSurplus,
       secondsToExhaustion: settled.settlement.secondsToExhaustion,
@@ -736,13 +731,9 @@ export const spendResource = mutation({
     if (!validation.valid) throw new ConvexError(validation.error ?? "Parámetros de gasto inválidos.");
 
     const settled = await settleRelationalKingdomEconomy(ctx, kingdom, callerUserId, Date.now());
-    const currentResources = {
-      gold: settled.resources.gold,
-      wood: settled.resources.wood,
-      stone: settled.resources.stone,
-      iron: settled.resources.iron,
-      food: settled.settlement.updatedFood,
-    } as KingdomResources;
+    // [P0 2026-12-12] Gastar sobre los saldos LIQUIDADOS; usar la foto
+    // anterior sobrescribía producción e impuestos del periodo offline.
+    const currentResources = { ...settled.settledResources } as KingdomResources;
     if (currentResources[args.resourceType as keyof KingdomResources] < args.amount) {
       throw new ConvexError(
         `Saldo insuficiente para ${args.resourceType}: disponible ${currentResources[args.resourceType as keyof KingdomResources].toFixed(2)}, requerido ${args.amount}`
@@ -799,6 +790,11 @@ export const reassignWorkers = mutation({
       throw new ConvexError("Los soldados regulares deben ser un entero no negativo.");
     }
 
+    // [P0 2026-12-12] Liquidar PRIMERO y calcular con el estado fresco:
+    // calcular antes y parchear absolutos después perdía los nacimientos
+    // del intervalo (o resucitaba muertes por inanición).
+    const now = Date.now();
+    const settled = await settleRelationalKingdomEconomy(ctx, kingdom, callerUserId, now);
     const current = await readRelationalKingdomState(ctx, kingdom._id);
     if (!current.population) throw new Error("No existe documento de población para el reino.");
     const military = classifyArmyUnits(current.armyUnits);
@@ -812,6 +808,11 @@ export const reassignWorkers = mutation({
     const existingByType = new Map<string, any>();
     let totalAssigned = 0;
     let previousLegacyAssigned = 0;
+    // [P0 2026-12-12] Las profesiones (medicina, religión…) no son tipos
+    // heredados: el adaptador las suma en workers.other. El `other`
+    // solicitado es por tanto un AGREGADO que ya las incluye; el documento
+    // `other` persistido debe ser solo el resto, o se duplican.
+    let professionAssigned = 0;
     const seenJobTypes = new Set<string>();
     for (const job of current.populationJobs) {
       if (typeof job.jobType !== "string") throw new Error("Tipo de oficio persistido inválido.");
@@ -830,6 +831,8 @@ export const reassignWorkers = mutation({
       if (legacyJobTypes.includes(normalizedJobType)) {
         previousLegacyAssigned += job.assignedCount;
         existingByType.set(normalizedJobType, job);
+      } else {
+        professionAssigned += job.assignedCount;
       }
     }
     if (
@@ -841,15 +844,25 @@ export const reassignWorkers = mutation({
     ) {
       throw new Error("El estado laboral y militar persistido excede el censo disponible.");
     }
+    if (args.newWorkers.other < professionAssigned) {
+      throw new ConvexError(
+        "La asignación 'other' no puede ser menor que las profesiones ya asignadas; reasígnalas por oficio."
+      );
+    }
+    const otherDocTarget = args.newWorkers.other - professionAssigned;
     const requestedLegacyAssigned = Object.values(args.newWorkers).reduce((sum, count) => sum + count, 0);
-    const available = current.population.available + previousLegacyAssigned - requestedLegacyAssigned;
+    // Conservación: tras la reasignación los oficios suman
+    // requestedLegacyAssigned (other agregado incluye profesiones).
+    const available = current.population.available + totalAssigned - requestedLegacyAssigned;
     if (available < 0) {
       throw new ConvexError("No hay suficientes habitantes disponibles para esta reasignación.");
     }
-    const unchanged = legacyJobTypes.every(
-      (jobType) =>
-        (existingByType.get(jobType)?.assignedCount ?? 0) === args.newWorkers[jobType as keyof WorkersDistribution]
-    ) && current.population.available === available;
+    const unchanged = legacyJobTypes.every((jobType) => {
+      const target = jobType === "other"
+        ? otherDocTarget
+        : args.newWorkers[jobType as keyof WorkersDistribution];
+      return (existingByType.get(jobType)?.assignedCount ?? 0) === target;
+    }) && current.population.available === available;
     if (unchanged) {
       return {
         success: true,
@@ -861,10 +874,10 @@ export const reassignWorkers = mutation({
       };
     }
 
-    const now = Date.now();
-    const settled = await settleRelationalKingdomEconomy(ctx, kingdom, callerUserId, now);
     for (const jobType of legacyJobTypes) {
-      const assignedCount = args.newWorkers[jobType as keyof WorkersDistribution];
+      const assignedCount = jobType === "other"
+        ? otherDocTarget
+        : args.newWorkers[jobType as keyof WorkersDistribution];
       const existingJob = existingByType.get(jobType);
       if (assignedCount > 0 && existingJob) {
         await ctx.db.patch(existingJob._id, { assignedCount });
@@ -886,13 +899,7 @@ export const reassignWorkers = mutation({
       regularSoldiers: military.regularSoldiers,
       workers: args.newWorkers,
       unassignedCivil: available,
-      simulatedResources: {
-        gold: settled.resources.gold,
-        wood: settled.resources.wood,
-        stone: settled.resources.stone,
-        iron: settled.resources.iron,
-        food: settled.settlement.updatedFood,
-      },
+      simulatedResources: { ...settled.settledResources },
       lastUpdated: settled.settlement.effectiveTimeMs ?? now,
       changed: true,
     };
@@ -917,6 +924,11 @@ export const reassignPopulationJob = mutation({
       throw new Error("No autorizado: el reino no pertenece al usuario autenticado.");
     }
 
+    // [P0 2026-12-12] Liquidar PRIMERO con la distribución anterior y
+    // calcular la reasignación sobre el estado fresco (nacimientos,
+    // muertes y deserciones del intervalo ya aplicados).
+    const now = Date.now();
+    const settled = await settleRelationalKingdomEconomy(ctx, kingdom, callerUserId, now);
     const current = await readRelationalKingdomState(ctx, kingdom._id);
     const population = current.population;
     if (!population) throw new Error("No existe documento de población para el reino.");
@@ -948,8 +960,6 @@ export const reassignPopulationJob = mutation({
       };
     }
 
-    const now = Date.now();
-    const settled = await settleRelationalKingdomEconomy(ctx, kingdom, callerUserId, now);
     if (reassignment.persistence.operation === "update" && reassignment.persistence.jobId) {
       await ctx.db.patch(reassignment.persistence.jobId as any, {
         assignedCount: reassignment.assignedCount,
@@ -973,7 +983,7 @@ export const reassignPopulationJob = mutation({
       jobType: reassignment.jobType,
       assignedCount: reassignment.assignedCount,
       available: reassignment.available,
-      settledFood: settled.settlement.updatedFood,
+      settledFood: settled.settledResources.food,
       lastUpdated: settled.settlement.effectiveTimeMs ?? now,
       changed: true,
     };

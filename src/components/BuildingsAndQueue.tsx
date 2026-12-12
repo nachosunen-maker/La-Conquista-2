@@ -26,7 +26,8 @@ import { CONSTRUCTION } from '../../convex/balanceConfig';
 const getBuildingsAndQueueQuery = makeFunctionReference<"query">("kingdoms:getBuildingsAndQueue");
 const startConstructionMutation = makeFunctionReference<"mutation">("kingdoms:startConstruction");
 const cancelConstructionMutation = makeFunctionReference<"mutation">("kingdoms:cancelConstruction");
-const completeConstructionMutation = makeFunctionReference<"mutation">("kingdoms:completeConstruction");
+// [P0 2026-12-12] Sin referencia a completeConstruction: es interna y la
+// completa el scheduler del servidor; no existe como función pública.
 
 interface BuildingsAndQueueProps {
   kingdomId: string;
@@ -38,7 +39,6 @@ export function BuildingsAndQueueView({ kingdomId, isOwner }: BuildingsAndQueueP
 
   const startConstruction = useMutation(startConstructionMutation);
   const cancelConstruction = useMutation(cancelConstructionMutation);
-  const completeConstruction = useMutation(completeConstructionMutation);
 
   const action = useActionState(true);
 
@@ -75,14 +75,6 @@ export function BuildingsAndQueueView({ kingdomId, isOwner }: BuildingsAndQueueP
     });
   };
 
-  const handleCompleteWork = async (constructionId: string, buildingName: string) => {
-    if (!isOwner) return;
-    await action.run(constructionId, async () => {
-      const res = await completeConstruction({ constructionId });
-      if (res && res.success === false) return res;
-      return `¡Obra completada! '${buildingName}' ha alcanzado el nivel ${res.newLevel}.`;
-    });
-  };
 
   if (!data) {
     return (
@@ -213,19 +205,9 @@ export function BuildingsAndQueueView({ kingdomId, isOwner }: BuildingsAndQueueP
                 {slot.status === 'in_progress' && item && isOwner && (
                   <div className="pt-3.5 mt-3.5 border-t border-[#292218] flex items-center justify-between gap-2">
                     {item.isReadyToComplete ? (
-                      <button
-                        type="button"
-                        disabled={action.busy === item._id}
-                        onClick={() => handleCompleteWork(item._id!, item.buildingName)}
-                        className="w-full py-1.5 px-3 bg-emerald-800 hover:bg-emerald-700 text-white rounded text-xs font-serif font-semibold shadow transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                      >
-                        {action.busy === item._id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Check className="w-3.5 h-3.5" />
-                        )}
-                        <span>Completar Obra</span>
-                      </button>
+                      <span className="w-full py-1.5 px-3 bg-emerald-900/40 text-emerald-200 rounded text-xs font-serif font-semibold text-center">
+                        Obra vencida · finalización automática
+                      </span>
                     ) : (
                       <button
                         type="button"

@@ -408,14 +408,24 @@ export const requestEspionageReport = mutation({
     if (args.kingdomId === args.targetKingdomId) throw new Error("No puedes espiar a tu propio reino.");
     const target = await ctx.db.get(args.targetKingdomId);
     if (!target) throw new Error("El reino objetivo no existe.");
-    const modifiers = computeTechnologyModifiers(await readCompletedTechnologyIds(ctx, args.kingdomId));
-    const spyLevel = modifiers.espionageLevel;
-    if (spyLevel < 1) throw new Error("Se necesita la tecnología Espionaje I para solicitar informes (P42).");
-
     const spiesCount = args.spiesCount ?? 1;
     if (!Number.isInteger(spiesCount) || spiesCount < 1) {
       throw new Error("La cantidad de espías debe ser un número entero positivo.");
     }
+    // [P0 niebla 2026-12-12] Mismo criterio de elegibilidad que createChallenge:
+    // objetivo real, de otra cuenta y descubierto previamente en el mapa.
+    if (isKingdomOwner(target.userId, userId)) throw new Error("No puedes espiar a otro reino de tu misma cuenta.");
+    if (isTestOrDemoKingdom({ userId: target.userId, name: target.name, monarchName: target.monarchName })) {
+      throw new Error("Ese reino no es un objetivo real de espionaje.");
+    }
+    const discoveredKingdomIds = await readDiscoveredKingdomIds(ctx, args.kingdomId);
+    if (!discoveredKingdomIds.has(args.targetKingdomId)) {
+      throw new Error("Primero debes descubrir ese reino en el mapa para poder espiarlo.");
+    }
+    const modifiers = computeTechnologyModifiers(await readCompletedTechnologyIds(ctx, args.kingdomId));
+    const spyLevel = modifiers.espionageLevel;
+    if (spyLevel < 1) throw new Error("Se necesita la tecnología Espionaje I para solicitar informes (P42).");
+
     const armyUnits = await readArmyUnitsWithMigration(ctx, args.kingdomId);
     const totalSpies = armyUnits.filter((u) => isSpyUnitDoc(u)).reduce((sum, u) => sum + Math.max(0, u.count ?? 0), 0);
     if (totalSpies < spiesCount) throw new Error(`No tienes suficientes espías disponibles para la misión (solicitados: ${spiesCount}, disponibles: ${totalSpies}).`);
@@ -460,26 +470,9 @@ export const requestEspionageReport = mutation({
         composition: estimated,
       });
 
-      // Los espías también son exploradores: registrar los territorios del reino objetivo en 'exploredTerritories'
-      const targetTerritories = await ctx.db
-        .query("territories")
-        .withIndex("by_owner", (q) => q.eq("ownerKingdomId", args.targetKingdomId))
-        .collect();
-      for (const cell of targetTerritories) {
-        const existing = await ctx.db
-          .query("exploredTerritories")
-          .withIndex("by_kingdom_and_cell", (q) => q.eq("kingdomId", args.kingdomId).eq("cellId", cell.cellId))
-          .first();
-        if (!existing) {
-          await ctx.db.insert("exploredTerritories", {
-            kingdomId: args.kingdomId,
-            cellId: cell.cellId,
-            discoveredAt: now,
-            discoveryNote: `Territorio de ${target.name} descubierto por la red de espionaje.`,
-          });
-        }
-      }
-
+      // [P0 niebla 2026-12-12] El informe da estimaciones militares, pero NO
+      // concede conocimiento territorial permanente: no se registra ningún
+      // territorio del objetivo como explorado.
       return { success: true, reportId, cost, level: effectiveLevel, originalLevel: spyLevel, estimate: total, composition: estimated, expiresAt: now + PARLIAMENT.ESPIONAGE.reportTtlMs };
     } finally {
       // Devolver espías al ejército
@@ -711,13 +704,27 @@ export const resolveChallenge = internalMutation({
   },
 });
 
-/** [BLOQUE 15] Clasificación global de reinos por honor y gloria. */
+/**
+ * [BLOQUE 15] Clasificación global de reinos por honor y gloria.
+ * [P0 niebla 2026-12-12] Requiere sesión (o lectura demo) y solo expone el
+ * kingdomId del propio reino y de los rivales ya descubiertos en el mapa;
+ * el resto de filas van sin ID utilizable para localizar capitales.
+ * Los reinos demo/prueba no figuran.
+ */
 export const getLeaderboard = query({
   args: { kingdomId: v.optional(v.id("kingdoms")) },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     let viewerKingdomId = args.kingdomId;
-    if (!viewerKingdomId && identity) {
+    if (viewerKingdomId) {
+      const viewer = await ctx.db.get(viewerKingdomId);
+      if (!viewer) throw new Error("Reino no encontrado.");
+      const isDemoRead = viewer.userId === "guest_g9ai8cz";
+      if (!isDemoRead && !isKingdomOwner(viewer.userId, identity?.subject)) {
+        throw new Error("No autorizado: solo puede consultar la clasificación desde su propio reino.");
+      }
+    } else {
+      if (!identity?.subject) throw new Error("No autorizado: inicia sesión para consultar la clasificación.");
       const userKingdom = await ctx.db
         .query("kingdoms")
         .withIndex("by_user_id", (q) => q.eq("userId", identity.subject))
@@ -725,7 +732,13 @@ export const getLeaderboard = query({
       if (userKingdom) viewerKingdomId = userKingdom._id;
     }
 
-    const kingdoms = await ctx.db.query("kingdoms").collect();
+    const discoveredKingdomIds = viewerKingdomId
+      ? await readDiscoveredKingdomIds(ctx, viewerKingdomId)
+      : new Set<string>();
+
+    const kingdoms = (await ctx.db.query("kingdoms").collect()).filter(
+      (k) => k.name?.trim() && !isTestOrDemoKingdom({ userId: k.userId, name: k.name, monarchName: k.monarchName })
+    );
     const sorted = kingdoms.sort((a, b) => {
       const honorA = typeof a.honor === "number" ? a.honor : 0;
       const honorB = typeof b.honor === "number" ? b.honor : 0;
@@ -738,17 +751,20 @@ export const getLeaderboard = query({
 
     return {
       serverTimeMs: Date.now(),
-      rankings: sorted.map((k, index) => ({
-        rank: index + 1,
-        kingdomId: k._id,
-        name: k.name,
-        monarchName: k.monarchName ?? "Monarca desconocido",
-        civilization: k.civilization ?? null,
-        honor: typeof k.honor === "number" ? k.honor : 0,
-        glory: typeof k.glory === "number" ? k.glory : 0,
-        isPlayer: viewerKingdomId ? k._id === viewerKingdomId : false,
-      })),
+      rankings: sorted.map((k, index) => {
+        const isPlayer = viewerKingdomId ? k._id === viewerKingdomId : false;
+        const idVisible = isPlayer || discoveredKingdomIds.has(k._id);
+        return {
+          rank: index + 1,
+          kingdomId: idVisible ? k._id : null,
+          name: k.name,
+          monarchName: k.monarchName ?? "Monarca desconocido",
+          civilization: k.civilization ?? null,
+          honor: typeof k.honor === "number" ? k.honor : 0,
+          glory: typeof k.glory === "number" ? k.glory : 0,
+          isPlayer,
+        };
+      }),
     };
   },
 });
-

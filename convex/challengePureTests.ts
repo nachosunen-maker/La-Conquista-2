@@ -30,15 +30,20 @@ export function runChallengeValidationTests(): ChallengeTestResult[] {
   const penaltySmall = rejectionPenalty({ gold: 100, wood: 5, stone: 0, iron: 30_000, food: 40_000 });
   const penaltyRich = rejectionPenalty({ gold: 100_000, wood: 100_000, stone: 100_000, iron: 100_000, food: 100_000 });
 
-  const base = { challengerKingdomId: "a", targetKingdomId: "b", challengerParliamentLevel: 1, targetParliamentLevel: 1, existing: [], now: 10_000_000 };
+  // [P0 2026-12-12] Marcas temporales realistas (epoch ms): con un "now"
+  // sintético pequeño, el enfriamiento ya vencido caía antes de 1970 y la
+  // semántica de último evento (max de created/responded/resolved) lo
+  // seguía bloqueando. El enfriamiento cuenta desde la respuesta.
+  const now = Date.UTC(2026, 11, 12, 12, 0, 0);
+  const base = { challengerKingdomId: "a", targetKingdomId: "b", challengerParliamentLevel: 1, targetParliamentLevel: 1, existing: [], now };
   const ok = validateNewChallenge(base);
   const self = validateNewChallenge({ ...base, targetKingdomId: "a" });
   const noParliament = validateNewChallenge({ ...base, challengerParliamentLevel: 0 });
   const targetNoParliament = validateNewChallenge({ ...base, targetParliamentLevel: 0 });
-  const pending3 = validateNewChallenge({ ...base, existing: ["x", "y", "z"].map((t) => ({ challengerKingdomId: "a", targetKingdomId: t, status: "PENDING" as const, createdAt: 0 })) });
-  const duplicateReverse = validateNewChallenge({ ...base, existing: [{ challengerKingdomId: "b", targetKingdomId: "a", status: "ACCEPTED", createdAt: 0 }] });
-  const cooldown = validateNewChallenge({ ...base, existing: [{ challengerKingdomId: "a", targetKingdomId: "b", status: "REJECTED", createdAt: base.now - 60 * 60 * 1000 }] });
-  const cooldownOver = validateNewChallenge({ ...base, existing: [{ challengerKingdomId: "a", targetKingdomId: "b", status: "REJECTED", createdAt: base.now - PARLIAMENT.SAME_RIVAL_COOLDOWN_MS - 1 }] });
+  const pending3 = validateNewChallenge({ ...base, existing: ["x", "y", "z"].map((t) => ({ challengerKingdomId: "a", targetKingdomId: t, status: "PENDING" as const, createdAt: now - 60 * 60 * 1000 })) });
+  const duplicateReverse = validateNewChallenge({ ...base, existing: [{ challengerKingdomId: "b", targetKingdomId: "a", status: "ACCEPTED", createdAt: now - 60 * 60 * 1000 }] });
+  const cooldown = validateNewChallenge({ ...base, existing: [{ challengerKingdomId: "a", targetKingdomId: "b", status: "REJECTED", createdAt: now - 2 * 60 * 60 * 1000, respondedAt: now - 60 * 60 * 1000 }] });
+  const cooldownOver = validateNewChallenge({ ...base, existing: [{ challengerKingdomId: "a", targetKingdomId: "b", status: "REJECTED", createdAt: now - PARLIAMENT.SAME_RIVAL_COOLDOWN_MS - 2 * 60 * 60 * 1000, respondedAt: now - PARLIAMENT.SAME_RIVAL_COOLDOWN_MS - 1 }] });
 
   const estimate0 = approximateEstimate(1000, 0);
   const estimate2 = approximateEstimate(1000, 2);

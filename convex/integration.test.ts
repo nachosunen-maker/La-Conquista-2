@@ -1190,8 +1190,9 @@ describe("Clasificación global de reinos (Bloque 15)", () => {
   test("ordena reinos de mayor a menor honor, maneja empates y reinos vacíos", async () => {
     const t = createTestBackend();
     
-    // 1. Caso sin reinos: tabla vacía
-    const emptyBoard = await t.query(api.parliament.getLeaderboard, {});
+    // 1. Caso sin reinos: tabla vacía (con sesión; anónimo rechazado, P0 niebla)
+    await expect(t.query(api.parliament.getLeaderboard, {})).rejects.toThrow(/No autorizado/i);
+    const emptyBoard = await t.withIdentity(identity("user-lead-empty")).query(api.parliament.getLeaderboard, {});
     expect(emptyBoard.rankings).toHaveLength(0);
 
     // 2. Crear reinos con diferentes niveles de honor y gloria

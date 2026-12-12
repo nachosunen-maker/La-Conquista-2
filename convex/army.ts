@@ -1641,7 +1641,25 @@ export const completeMarchScheduled = internalMutation({
 export const getArmyMarch = query({
   args: { marchId: v.id("armyMarches") },
   handler: async (ctx, args) => {
-    return ctx.db.get(args.marchId);
+    const march = await ctx.db.get(args.marchId);
+    if (!march) return null;
+    // [P0 niebla 2026-12-12] Solo el propietario del reino que marcha, el
+    // otro participante si la marcha está vinculada a un desafío, o la
+    // lectura del reino demo pueden ver el documento completo.
+    const identity = await ctx.auth.getUserIdentity();
+    const ownerKingdom = await ctx.db.get(march.kingdomId);
+    if (ownerKingdom && ownerKingdom.userId === "guest_g9ai8cz") return march;
+    if (ownerKingdom && isKingdomOwner(ownerKingdom.userId, identity?.subject)) return march;
+    if (march.challengeId) {
+      const challenge = await ctx.db.get(march.challengeId);
+      const participantIds = challenge ? [challenge.challengerKingdomId, challenge.targetKingdomId] : [];
+      for (const participantId of participantIds) {
+        if (participantId === march.kingdomId) continue;
+        const participant = await ctx.db.get(participantId);
+        if (participant && isKingdomOwner(participant.userId, identity?.subject)) return march;
+      }
+    }
+    throw new Error("No autorizado: solo puede consultar marchas de su propio reino.");
   },
 });
 

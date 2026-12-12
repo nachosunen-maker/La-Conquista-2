@@ -24,15 +24,21 @@ import {
   describeReward,
   emptyCounters,
   evaluateMissions,
+  findClaimableMissionDetails,
   findMissionDetails,
   isConditionMet,
   nextDailyResetAt,
   normalizeCounters,
+  parseDailyMissionProgressId,
   selectDailyMissions,
   stageProgressId,
   type MissionCounters,
   type MissionSnapshot,
 } from "./missionRules";
+// [P0 2026-12-12] Cobrar liquida primero la economía (bonus no retroactivo,
+// almacén sobre stock liquidado). Import circular economy<->missions: solo se
+// usa dentro del handler, con la función ya inicializada.
+import { settleRelationalKingdomEconomy } from "./economy";
 
 type Ctx = QueryCtx | MutationCtx;
 
@@ -209,6 +215,14 @@ export const finishMission = mutation({
       throw new Error("La misión ya ha sido finalizada y está pendiente de cobro.");
     }
 
+    // [P0 2026-12-12] Una diaria solo puede finalizarse el día de su fecha.
+    if (args.progressId.startsWith("daily:")) {
+      const parsed = parseDailyMissionProgressId(args.progressId);
+      if (!parsed || parsed.dayKey !== built.dayKey) {
+        throw new Error("Esa misión diaria no corresponde al día de hoy.");
+      }
+    }
+
     const details = findMissionDetails(args.progressId, built.dayKey, built.snapshot.civilization);
     if (!details) throw new Error("Misión no encontrada.");
 
@@ -259,7 +273,7 @@ export const finishMission = mutation({
 export const claimMissionReward = mutation({
   args: { kingdomId: v.id("kingdoms"), progressId: v.string() },
   handler: async (ctx, args) => {
-    const { owner } = await assertReadable(ctx, args.kingdomId);
+    const { kingdom, owner } = await assertReadable(ctx, args.kingdomId);
     if (!owner) throw new Error("No autorizado.");
     const now = Date.now();
     const doc = await ctx.db
@@ -270,10 +284,29 @@ export const claimMissionReward = mutation({
     if (!doc) throw new Error("La misión no ha sido finalizada todavía.");
     if (doc.rewardGranted) throw new Error("La recompensa ya ha sido cobrada.");
 
+    // [P0 2026-12-12] Una diaria solo es cobrable si consta finalizada el
+    // día de su fecha (permite cobrar hoy la finalizada ayer; rechaza
+    // registros con fecha inventada). No se exige que siga en la
+    // selección de hoy.
+    if (args.progressId.startsWith("daily:")) {
+      const parsed = parseDailyMissionProgressId(args.progressId);
+      if (!parsed || dailyKeyFor(doc.completedAt) !== parsed.dayKey) {
+        throw new Error("Esa misión diaria no consta finalizada en su fecha.");
+      }
+    }
+
+    // [P0 2026-12-12] Liquidar ANTES de conceder: el bonus temporal solo
+    // aplica desde ahora (no retroactivamente a todo el periodo offline),
+    // el almacén se comprueba sobre el stock liquidado y las tropas de
+    // recompensa no comen retroactivamente.
+    const callerUserId = await getAuthUserId(ctx);
+    if (!callerUserId) throw new Error("No autorizado.");
+    await settleRelationalKingdomEconomy(ctx, kingdom, callerUserId, now);
+
     const built = await buildSnapshot(ctx, args.kingdomId, now);
     if (!built) throw new Error("Reino no encontrado.");
 
-    const details = findMissionDetails(args.progressId, built.dayKey, built.snapshot.civilization);
+    const details = findClaimableMissionDetails(args.progressId, built.snapshot.civilization);
     if (!details) throw new Error("Misión no encontrada.");
 
     if (details.reward.resources) {
@@ -415,6 +448,13 @@ export const getMissions = query({
         }),
         remaining: secrets.filter((m) => !finishedIds.has(m.id) && !isConditionMet(m.condition, built.snapshot)).length,
       },
+      // [P0 2026-12-12] Finalizadas pendientes de cobro, incluidas diarias
+      // de días anteriores que ya no aparecen en la selección de hoy.
+      pendingClaims: progress
+        .filter((doc) => !doc.rewardGranted)
+        .slice()
+        .sort((a, b) => a.completedAt - b.completedAt)
+        .map((doc) => ({ progressId: doc.progressId, title: doc.title, kind: doc.kind, rewardSummary: doc.rewardSummary, completedAt: doc.completedAt })),
       history: progress
         .filter((doc) => doc.rewardGranted)
         .slice()
