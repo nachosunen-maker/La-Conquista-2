@@ -3,3 +3,5 @@
 .env.*.local
 node_modules/
 dist/
+# Miniaturas generadas desde public/assets/game (scripts/makeGameThumbs.mjs)
+public/assets/game/thumbs/

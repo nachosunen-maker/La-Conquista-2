@@ -59,6 +59,7 @@ import { MapPanel } from './components/MapPanel';
 import { MissionsPanel, MissionCelebrations } from './components/MissionsPanel';
 import { MarketPanel } from './components/MarketPanel';
 import { formatCosts, formatRequirements, normalizeErrorMessage, StatusMessages } from './components/shared';
+import { buildingImage, civilizationEmblem } from './gameImages';
 
 
 const CIVILIZATION_LABELS: Record<string, string> = Object.fromEntries(CIVILIZATIONS.map((c) => [c.id, c.label]));
@@ -1516,9 +1517,20 @@ function KingdomOverviewContent() {
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div className="flex items-start sm:items-center gap-4">
-            <div className="p-3 bg-[#241c12] border border-[#d4af37]/40 rounded-lg text-[#d4af37] shadow-inner flex-shrink-0">
-              <Crown className="w-8 h-8" />
-            </div>
+            {civilizationEmblem(kingdom.civilization) ? (
+              <img
+                src={civilizationEmblem(kingdom.civilization) ?? undefined}
+                alt={`Emblema de ${CIVILIZATION_LABELS[kingdom.civilization] ?? kingdom.civilization}`}
+                className="w-14 h-14 object-cover rounded-lg border border-[#d4af37]/40 shadow-inner flex-shrink-0"
+                loading="lazy"
+                decoding="async"
+                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              />
+            ) : (
+              <div className="p-3 bg-[#241c12] border border-[#d4af37]/40 rounded-lg text-[#d4af37] shadow-inner flex-shrink-0">
+                <Crown className="w-8 h-8" />
+              </div>
+            )}
             <div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#a3947e] font-serif uppercase tracking-widest mb-1">
                 <span>Civilización {CIVILIZATION_LABELS[kingdom.civilization] ?? kingdom.civilization ?? 'sin asignar'}</span>
@@ -2441,7 +2453,19 @@ function KingdomOverviewContent() {
                 return (
                   <div key={construction._id} className="bg-[#120f0b] border border-[#2b2215] rounded-lg p-3 space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-[#f0e8d4]">{label} (Nivel {construction.targetLevel ?? '—'})</span>
+                      <span className="flex items-center gap-2 font-semibold text-[#f0e8d4]">
+                        {buildingImage(construction.buildingType, kingdom.civilization) && (
+                          <img
+                            src={buildingImage(construction.buildingType, kingdom.civilization) ?? undefined}
+                            alt={label}
+                            className="w-10 h-10 object-cover rounded border border-[#3d3221]"
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                          />
+                        )}
+                        {label} (Nivel {construction.targetLevel ?? '—'})
+                      </span>
                       <span className="font-mono text-[#d4af37] font-bold">{progressLabel}</span>
                     </div>
                     <div className="w-full h-2 bg-[#0c0a07] rounded-full overflow-hidden border border-[#261f14]">
@@ -2628,6 +2652,18 @@ function KingdomOverviewContent() {
                             : 'bg-[#0f0c09] border-[#221b13] opacity-90'
                       }`}
                     >
+                      {/* Imagen del edificio */}
+                      {buildingImage(type, kingdom.civilization) && (
+                        <img
+                          src={buildingImage(type, kingdom.civilization) ?? undefined}
+                          alt={label}
+                          className={`w-full h-32 md:w-28 md:h-24 object-cover rounded-lg border border-[#3d3221] shrink-0 ${currentLevel > 0 ? '' : 'opacity-70 saturate-50'}`}
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                      )}
+
                       {/* Información principal del edificio */}
                       <div className="space-y-1.5 flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">

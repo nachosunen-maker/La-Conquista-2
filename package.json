@@ -4,6 +4,9 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "thumbs": "node scripts/makeGameThumbs.mjs",
+    "predev": "node scripts/makeGameThumbs.mjs",
+    "prebuild": "node scripts/makeGameThumbs.mjs",
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "tsc && vite build",
     "preview": "vite preview",
@@ -33,6 +36,7 @@
     "convex-test": "^0.0.62",
     "happy-dom": "^21.0.4",
     "playwright": "^1.65.1",
+    "sharp": "^0.35.6",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

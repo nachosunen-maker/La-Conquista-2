@@ -40,6 +40,7 @@ import {
   useActionState,
   useServerClock,
 } from './shared';
+import { unitImage, mercenaryImage, SPY_IMAGE } from '../gameImages';
 
 const getArmyStateQuery = makeFunctionReference<"query">("army:getArmyState");
 const startTrainingMutation = makeFunctionReference<"mutation">("army:startTraining");
@@ -494,7 +495,18 @@ export function ArmyPanel(props: { kingdomId: string; isOwner: boolean; building
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
+                      <div className="flex items-start gap-2.5">
+                        {unitImage(unit.unitType, state.equipment?.civilization, { isMercenary: unit.isMercenary, mercenaryTypeId: (unit as any).mercenaryTypeId ?? (unit as any).typeId }) && (
+                          <img
+                            src={unitImage(unit.unitType, state.equipment?.civilization, { isMercenary: unit.isMercenary, mercenaryTypeId: (unit as any).mercenaryTypeId ?? (unit as any).typeId }) ?? undefined}
+                            alt={UNIT_LABELS[unit.unitType] ?? unit.unitType}
+                            className="w-14 h-14 object-cover rounded-lg border border-[#3d3221] shrink-0"
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                          />
+                        )}
+                        <div>
                         <div className="flex items-center gap-1.5">
                           <span className="font-serif font-bold text-xs text-[#f0e8d4]">
                             {UNIT_LABELS[unit.unitType] ?? unit.unitType}
@@ -508,6 +520,7 @@ export function ArmyPanel(props: { kingdomId: string; isOwner: boolean; building
                         <span className="text-[10px] text-[#8e816d] block mt-0.5">
                           Nivel {unit.level ?? 1} · {levelInfo?.name ?? 'Milicia'} (×{levelInfo?.multiplier ?? 1})
                         </span>
+                        </div>
                       </div>
                       <span className="text-lg font-bold font-serif text-[#f4eedb] bg-[#100e0b] px-2.5 py-0.5 rounded border border-[#262017]">
                         {unit.count}
@@ -579,8 +592,20 @@ export function ArmyPanel(props: { kingdomId: string; isOwner: boolean; building
               <div className="space-y-2">
                 {state.unitCatalog.map((unit) => (
                   <div key={unit.unitType} className={`${cardClass} text-[11px] space-y-1`}>
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#f0e8d4] font-serif">{unit.label}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 font-bold text-[#f0e8d4] font-serif">
+                        {unitImage(unit.unitType, state.equipment?.civilization) && (
+                          <img
+                            src={unitImage(unit.unitType, state.equipment?.civilization) ?? undefined}
+                            alt={unit.label}
+                            className="w-12 h-12 object-cover rounded-lg border border-[#3d3221] shrink-0"
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                          />
+                        )}
+                        {unit.label}
+                      </span>
                       <span className={`text-[10px] font-semibold ${unit.requirementsSatisfied ? 'text-emerald-300' : 'text-amber-400'}`}>
                         {unit.requirementsSatisfied ? '✔ Disponible' : `🔒 Requiere ${formatRequirements(unit.requirements, buildingLabels)}`}
                       </span>
@@ -745,11 +770,23 @@ export function ArmyPanel(props: { kingdomId: string; isOwner: boolean; building
                     key={type.id}
                     className={`${cardClass} flex items-center justify-between text-[11px] ${type.available ? 'border-amber-900/40' : 'opacity-60'}`}
                   >
-                    <div>
+                    <div className="flex items-center gap-2.5">
+                      {mercenaryImage(type.id) && (
+                        <img
+                          src={mercenaryImage(type.id) ?? undefined}
+                          alt={type.label}
+                          className="w-12 h-12 object-cover rounded-lg border border-[#3d3221] shrink-0"
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                      )}
+                      <div>
                       <span className="font-bold text-[#f0e8d4] block">{type.label}</span>
                       <span className="text-[10px] text-[#8e816d]">
                         {UNIT_LABELS[type.unitType] ?? type.unitType} Nivel {type.level} · Taberna Nivel {type.minTavernLevel}
                       </span>
+                      </div>
                     </div>
                     <span className="font-bold text-amber-300">{type.goldPerUnit.toLocaleString('es-ES')} oro</span>
                   </div>
@@ -881,7 +918,17 @@ export function ArmyPanel(props: { kingdomId: string; isOwner: boolean; building
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
            <div className="space-y-3">
               <div className={`${cardClass} space-y-2 text-[11px] text-[#c7beac]`}>
-                <p><strong className="text-[#e6ded0]">Capacidad y Estado de Agentes:</strong> Limitada por el nivel del Cuartel (1 espía por cada 2 niveles).</p>
+                <div className="flex items-center gap-3">
+                  <img
+                    src={SPY_IMAGE}
+                    alt="Espía"
+                    className="w-16 h-16 object-cover rounded-lg border border-[#3d3221] shrink-0"
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                  />
+                  <p><strong className="text-[#e6ded0]">Capacidad y Estado de Agentes:</strong> Limitada por el nivel del Cuartel (1 espía por cada 2 niveles).</p>
+                </div>
                 <div className="flex justify-between items-center bg-[#0c0a08] p-2 rounded border border-[#2b2419]">
                   <span className="text-[#8e816d]">Nivel Cuartel:</span>
                   <span className="text-amber-400 font-bold">{state.spies?.cuartelLevel ?? 0}</span>
