@@ -2018,7 +2018,7 @@ describe("Punto 2 — Cierre matemático definitivo (§3–§9)", () => {
       expect(hexDistance(b, a)).toBe(expected);
     }
 
-    // Axiomas métricos sobre una muestra amplia de coordenadas del mapa (R = 50)
+    // Axiomas métricos sobre una muestra amplia de coordenadas del mapa (R = 100)
     const sample = [
       { q: 0, r: 0 },
       { q: 3, r: -7 },

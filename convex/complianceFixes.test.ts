@@ -453,9 +453,9 @@ describe("Paquete D y Transversal: Mapa, exploración unificada y tecnologías",
   test("auditMapReductionDeep usa MAP.RADIUS unificado y getTechnologies aplica researchDuration", async () => {
     const t = createTestBackend();
     await t.run(async (ctx) => {
-      // Celda dentro de MAP.RADIUS (30 <= 50) NO debe marcarse para borrar (antes se borraba con 25 hardcoded)
+      // Celda dentro de MAP.RADIUS (30 <= 100) NO debe marcarse para borrar (antes se borraba con 25 hardcoded)
       await ctx.db.insert("territories", { cellId: "30,0", q: 30, r: 0, terrain: "llanura", isHome: false });
-      // Celda fuera de MAP.RADIUS (51 > 50) SÍ debe marcarse para borrar
+      // Celda fuera de MAP.RADIUS (101 > 100) SÍ debe marcarse para borrar
       await ctx.db.insert("territories", { cellId: `${MAP.RADIUS + 1},0`, q: MAP.RADIUS + 1, r: 0, terrain: "llanura", isHome: false });
     });
     const audit: any = await t.query(internal.auditMapReduction.auditMapReductionDeep, {});

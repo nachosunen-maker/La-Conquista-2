@@ -2361,10 +2361,10 @@ describe("Pruebas de regresión del sistema militar y parches de lanzamiento de 
       await ctx.db.patch(infDoc._id, { count: infDoc.count - 3 });
       return ctx.db.insert("armyMarches", {
         kingdomId,
-        targetCellId: "60,0",
-        targetQ: 60,
+        targetCellId: "110,0",
+        targetQ: 110,
         targetR: 0,
-        distance: 60,
+        distance: 110,
         units: [
           { unitType: "infanteria", level: 3, count: 3 },
           { unitType: "espia", level: 1, count: 2 },

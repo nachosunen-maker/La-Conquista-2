@@ -1,7 +1,7 @@
 /**
  * LA CONQUISTA — MAPA, TERRITORIOS Y EXPLORACIÓN (Bloques G, P22, P47-P49)
- * El mundo canónico es un disco hexagonal completo de radio 50 con exactamente
- * 7.651 celdas (1 + 3 × 50 × 51, semilla reproducible; histórico: radio 10 / 331 celdas).
+ * El mundo canónico es un disco hexagonal completo de radio 100 con exactamente
+ * 30.301 celdas (1 + 3 × 100 × 101, semilla reproducible; histórico: radio 10 / 331 y radio 50 / 7.651 celdas).
  * Cada reino recibe un territorio principal al fundarse; los demás permanecen libres hasta
  * explorarse y reclamarse tras una victoria aplastante (P47-P49) o expedición.
  *
@@ -155,7 +155,7 @@ export async function patchTerritoryCell(ctx: MutationCtx, cellIdStr: string, up
 }
 
 /**
- * Asegura la existencia de las 7.651 celdas del mundo hexagonal canónico (radio 50).
+ * Asegura la existencia de las 30.301 celdas del mundo hexagonal canónico (radio 100).
  * Valida la correspondencia real de coordenadas contra `generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED)`
  * en lugar de confiar únicamente en el recuento total de registros.
  * Conserva íntegramente todos los registros existentes (terrenos, propietarios, capitales
@@ -192,7 +192,7 @@ export async function ensureWorld(ctx: MutationCtx): Promise<number> {
 }
 
 /**
- * Mutación para ampliar el mundo de forma idempotente a radio 50 (7.651 celdas).
+ * Mutación para ampliar el mundo de forma idempotente a radio 100 (30.301 celdas).
  */
 export const expandWorld = internalMutation({
   args: {},
@@ -216,7 +216,7 @@ export const expandWorld = internalMutation({
   },
 });
 
-/** Asigna el territorio principal de un reino si aún no lo tiene (idempotente, sin escribir las 7.651 celdas). */
+/** Asigna el territorio principal de un reino si aún no lo tiene (idempotente, sin escribir las 30.301 celdas). */
 export async function ensureHomeTerritory(ctx: MutationCtx, kingdomId: Id<"kingdoms">): Promise<string | null> {
   const kingdom = await ctx.db.get(kingdomId);
   if (!kingdom) return null;
@@ -790,9 +790,9 @@ export const getWorldMap = query({
   },
 });
 
-export const MAX_MAP_COLUMN_QUERIES = MAP.RADIUS * 2 + 1; // 101 columnas para R = 50
+export const MAX_MAP_COLUMN_QUERIES = MAP.RADIUS * 2 + 1; // 201 columnas para R = 100
 export const MAX_CONCURRENT_TERRITORY_QUERIES = 8;
-/** Límite teórico máximo de documentos leídos incluyendo 1 documento centinela por columna: 7.651 + 101 = 7.752. */
+/** Límite teórico máximo de documentos leídos incluyendo 1 documento centinela por columna: 30.301 + 201 = 30.502. */
 export const MAX_THEORETICAL_DOCS_WITH_SENTINEL = MAP.MAX_CELLS + MAX_MAP_COLUMN_QUERIES;
 
 export interface AxialColumnQuery {
@@ -832,11 +832,11 @@ export interface ColumnQueryExecutionMetrics {
  * 2. Elimina identificadores inválidos y duplicados.
  * 3. Agrupa las celdas conocidas pendientes por columna `q`, calculando [rMin, rMax] y `takeLimit = maxRangeSpan + 1`.
  *
- * Garantías matemáticas para R = 50:
- * - q ∈ [-50, 50] => <= 2R + 1 = 101 consultas indexadas.
- * - Cada columna tiene n(q) = 101 - |q| celdas válidas; Σ_{q=-50}^{50} n(q) = 7.651.
+ * Garantías matemáticas para R = 100:
+ * - q ∈ [-100, 100] => <= 2R + 1 = 201 consultas indexadas.
+ * - Cada columna tiene n(q) = 201 - |q| celdas válidas; Σ_{q=-100}^{100} n(q) = 30.301.
  * - Con el documento centinela (+1 por columna) para detectar duplicados en DB, la cota absoluta de lecturas es
- *   7.651 + 101 = 7.752 (y 7.651 en un mapa íntegro sin duplicados).
+ *   30.301 + 201 = 30.502 (y 30.301 en un mapa íntegro sin duplicados).
  */
 export function buildKnownColumnQueries(
   knownCellIds: Iterable<string>,
@@ -1363,7 +1363,7 @@ async function executeWorldMapCompactQuery(
 }
 
 /**
- * Consulta compacta del mapa mundial: evita leer las 7.651 filas de `territories` en Convex.
+ * Consulta compacta del mapa mundial: evita leer las 30.301 filas de `territories` en Convex.
  * Agrupa celdas conocidas por columna axial `q` (<= 101 consultas, <= 8 concurrentes, `.take(span+1)` centinela)
  * y filtra estrictamente la niebla de guerra en servidor.
  */

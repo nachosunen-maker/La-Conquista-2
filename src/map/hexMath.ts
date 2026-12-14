@@ -9,7 +9,7 @@
  *   q_f = (sqrt(3) * x - y) / (3 * h)
  *   r_f = (2 * y) / (3 * h)
  *
- * Preserva el disco completo R = 50 -> N(50) = 1 + 3 * 50 * 51 = 7.651 hexágonos,
+ * Preserva el disco completo R = 100 -> N(100) = 1 + 3 * 100 * 101 = 30.301 hexágonos,
  * semilla determinista WORLD_SEED = 20261017 e identificadores estables "q,r".
  */
 import { MAP, type TerrainType } from "../../convex/balanceConfig";
@@ -110,7 +110,7 @@ export interface StaticWorldIndex {
   /** Coordenadas de mundo precomputadas (zoom = 1) por slot plano. */
   readonly worldX: Float32Array;
   readonly worldY: Float32Array;
-  /** Coordenadas axiales almacenadas en arrays paralelos para los 7.651 hexes válidos. */
+  /** Coordenadas axiales almacenadas en arrays paralelos para los 30.301 hexes válidos. */
   readonly cellQ: Int16Array;
   readonly cellR: Int16Array;
   readonly cellFlatIndex: Int32Array;
@@ -132,7 +132,7 @@ export function axialToFlatIndex(q: number, r: number, radius: number): number {
 
 /**
  * Construye y cachea a nivel de módulo la geometría estática del disco hexagonal completo.
- * Se ejecuta UNA sola vez por (radius, seed, hexSize), evitando reconstruir 7.651 objetos
+ * Se ejecuta UNA sola vez por (radius, seed, hexSize), evitando reconstruir 30.301 objetos
  * en cada montaje o actualización reactiva.
  */
 export function getCachedStaticWorld(
@@ -255,7 +255,7 @@ export function worldToScreen(
   };
 }
 
-/** Resuelve exactamente el hexágono bajo el puntero (o null si cae fuera del disco R=50). */
+/** Resuelve exactamente el hexágono bajo el puntero (o null si cae fuera del disco R=100). */
 export function screenToAxial(
   screenX: number,
   screenY: number,

@@ -83,21 +83,21 @@ afterEach(() => {
 });
 
 // ============================================================================
-// BLOQUE A — MAPA MUNDIAL: EXACTAMENTE 7.651 CELDAS (RADIO 50)
+// BLOQUE A — MAPA MUNDIAL: EXACTAMENTE 30.301 CELDAS (RADIO 100)
 // ============================================================================
-describe("Fase 3 — Bloque A: Mapa mundial canónico de exactamente 7.651 celdas (radio 50)", () => {
+describe("Fase 3 — Bloque A: Mapa mundial canónico de exactamente 30.301 celdas (radio 100)", () => {
   test("configuración, determinismo, unicidad, geometría hexagonal completa y ausencia de celdas exteriores", () => {
-    expect(MAP.RADIUS).toBe(50);
-    expect(MAP.MAX_CELLS).toBe(7651);
+    expect(MAP.RADIUS).toBe(100);
+    expect(MAP.MAX_CELLS).toBe(30301);
     expect(MAP.HISTORICAL_RADIUS).toBe(10);
     expect(MAP.HISTORICAL_CELLS).toBe(331);
-    expect(canonicalWorldCellCount(MAP.RADIUS)).toBe(7651);
+    expect(canonicalWorldCellCount(MAP.RADIUS)).toBe(30301);
     expect(canonicalWorldCellCount(MAP.HISTORICAL_RADIUS)).toBe(331);
 
     const run1 = generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED);
     const run2 = generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED);
 
-    expect(run1).toHaveLength(7651);
+    expect(run1).toHaveLength(30301);
     expect(run2).toEqual(run1);
 
     const seen = new Set<string>();
@@ -106,35 +106,35 @@ describe("Fase 3 — Bloque A: Mapa mundial canónico de exactamente 7.651 celda
       expect(seen.has(cell.cellId)).toBe(false);
       seen.add(cell.cellId);
       const d = hexDistance(cell, { q: 0, r: 0 });
-      expect(d).toBeLessThanOrEqual(50);
+      expect(d).toBeLessThanOrEqual(100);
       expect(isInsideWorld(cell, MAP.RADIUS)).toBe(true);
       if (d > maxDist) maxDist = d;
     }
-    expect(seen.size).toBe(7651);
-    expect(maxDist).toBe(50);
+    expect(seen.size).toBe(30301);
+    expect(maxDist).toBe(100);
 
-    // Los 6 vértices exactos del hexágono de radio 50 deben existir
-    for (const corner of ["50,0", "-50,0", "0,50", "0,-50", "50,-50", "-50,50"]) {
+    // Los 6 vértices exactos del hexágono de radio 100 deben existir
+    for (const corner of ["100,0", "-100,0", "0,100", "0,-100", "100,-100", "-100,100"]) {
       expect(seen.has(corner)).toBe(true);
     }
-    // Ninguna coordenada de distancia 51 puede estar presente
-    expect(seen.has("51,0")).toBe(false);
-    expect(isInsideWorld({ q: 51, r: 0 }, MAP.RADIUS)).toBe(false);
+    // Ninguna coordenada de distancia 101 puede estar presente
+    expect(seen.has("101,0")).toBe(false);
+    expect(isInsideWorld({ q: 101, r: 0 }, MAP.RADIUS)).toBe(false);
   });
 
-  test("ensureWorld valida correspondencia real (no solo conteo), es idempotente y readWorld proyecta siempre 7.651 celdas", async () => {
+  test("ensureWorld valida correspondencia real (no solo conteo), es idempotente y readWorld proyecta siempre 30.301 celdas", async () => {
     const t = createTestBackend();
     const k = await foundKingdom(t, "map-a-user", "Reino Cartográfico");
 
-    // Sembrar mapa corrupto con 7.652 filas (>= 7.651):
-    // faltan 2 celdas canónicas ("50,0" y "-50,0"), pero sobran 1 duplicado ("1,0") y 2 exteriores ("51,0", "52,0")
+    // Sembrar mapa corrupto con 30.302 filas (>= 30.301):
+    // faltan 2 celdas canónicas ("100,0" y "-100,0"), pero sobran 1 duplicado ("1,0") y 2 exteriores ("101,0", "102,0")
     await t.run(async (ctx) => {
       const canonical = generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED);
       const existing = await ctx.db.query("territories").collect();
       const already = new Set(existing.map((c) => c.cellId));
 
       for (const cell of canonical) {
-        if (cell.cellId === "50,0" || cell.cellId === "-50,0") continue;
+        if (cell.cellId === "100,0" || cell.cellId === "-100,0") continue;
         if (already.has(cell.cellId)) continue;
         await ctx.db.insert("territories", {
           cellId: cell.cellId,
@@ -145,23 +145,23 @@ describe("Fase 3 — Bloque A: Mapa mundial canónico de exactamente 7.651 celda
       }
       // Registro duplicado interior y registros exteriores sobrantes
       await ctx.db.insert("territories", { cellId: "1,0", q: 1, r: 0, terrain: "llanura" });
-      await ctx.db.insert("territories", { cellId: "51,0", q: 51, r: 0, terrain: "bosque" });
-      await ctx.db.insert("territories", { cellId: "52,0", q: 52, r: 0, terrain: "colina" });
+      await ctx.db.insert("territories", { cellId: "101,0", q: 101, r: 0, terrain: "bosque" });
+      await ctx.db.insert("territories", { cellId: "102,0", q: 102, r: 0, terrain: "colina" });
 
       const rows = await ctx.db.query("territories").collect();
       expect(rows.length).toBeGreaterThanOrEqual(MAP.MAX_CELLS);
 
       const beforeIntegrity = inspectWorldIntegrity(rows, MAP.RADIUS, MAP.WORLD_SEED);
       expect(beforeIntegrity.isComplete).toBe(false);
-      expect(beforeIntegrity.missingCellIds.sort()).toEqual(["-50,0", "50,0"]);
+      expect(beforeIntegrity.missingCellIds.sort()).toEqual(["-100,0", "100,0"]);
       expect(beforeIntegrity.duplicateCellIds).toEqual(["1,0"]);
-      expect(beforeIntegrity.outOfBoundsCellIds.sort()).toEqual(["51,0", "52,0"]);
+      expect(beforeIntegrity.outOfBoundsCellIds.sort()).toEqual(["101,0", "102,0"]);
     });
 
-    // ensureWorld / expandWorld NO debe conformarse con rows.length >= 7651: debe insertar las 2 faltantes
+    // ensureWorld / expandWorld NO debe conformarse con rows.length >= 30301: debe insertar las 2 faltantes
     const expand1: any = await t.mutation(internal.territories.expandWorld, {});
     expect(expand1.added).toBe(2);
-    expect(expand1.canonicalCells).toBe(7651);
+    expect(expand1.canonicalCells).toBe(30301);
     expect(expand1.missingCanonicalCells).toBe(0);
     expect(expand1.isComplete).toBe(true);
     expect(expand1.duplicateRecords).toBe(1);
@@ -171,22 +171,22 @@ describe("Fase 3 — Bloque A: Mapa mundial canónico de exactamente 7.651 celda
     const expand2: any = await t.mutation(internal.territories.expandWorld, {});
     expect(expand2.added).toBe(0);
 
-    // readWorld devuelve EXACTAMENTE 7.651 celdas canónicas únicas, sin duplicados ni exteriores
+    // readWorld devuelve EXACTAMENTE 30.301 celdas canónicas únicas, sin duplicados ni exteriores
     await t.run(async (ctx) => {
       const world = await readWorld(ctx);
-      expect(world).toHaveLength(7651);
+      expect(world).toHaveLength(30301);
       const ids = new Set(world.map((c) => c.cellId));
-      expect(ids.size).toBe(7651);
-      expect(ids.has("50,0")).toBe(true);
-      expect(ids.has("-50,0")).toBe(true);
-      expect(ids.has("51,0")).toBe(false);
-      expect(ids.has("52,0")).toBe(false);
+      expect(ids.size).toBe(30301);
+      expect(ids.has("100,0")).toBe(true);
+      expect(ids.has("-100,0")).toBe(true);
+      expect(ids.has("101,0")).toBe(false);
+      expect(ids.has("102,0")).toBe(false);
       // Preserva la capital del reino fundado
       const capital = world.find((c) => c.ownerKingdomId === k.kingdomId && c.isHome);
       expect(capital).toBeDefined();
     });
 
-    // Reducción del mapa elimina SOLO las 2 exteriores (> 50) y conserva intactas las 7.651 canónicas (incluido borde radio 50)
+    // Reducción del mapa elimina SOLO las 2 exteriores (> 100) y conserva intactas las 30.301 canónicas (incluido borde radio 100)
     const red: any = await t.mutation(internal.mapReduction.executeMapReduction, { dryRun: false });
     expect(red.territoriesDeleted).toBe(2);
 
@@ -194,10 +194,11 @@ describe("Fase 3 — Bloque A: Mapa mundial canónico de exactamente 7.651 celda
       const rowsAfter = await ctx.db.query("territories").collect();
       const report = inspectWorldIntegrity(rowsAfter, MAP.RADIUS, MAP.WORLD_SEED);
       expect(report.isComplete).toBe(true);
-      expect(report.uniqueCanonicalPresent).toBe(7651);
+      expect(report.uniqueCanonicalPresent).toBe(30301);
       expect(report.outOfBoundsCellIds).toHaveLength(0);
     });
-  });
+    // Timeout amplio: siembra y verifica las 30.301 celdas reales en convex-test.
+  }, 60_000);
 });
 
 // ============================================================================
@@ -228,10 +229,10 @@ describe("Fase 3 — Bloque B: Reducción del mapa sin duplicación de tropas y 
       // 1. Marcha activa exterior (debe cancelarse y devolver +40)
       activeMarchId = await ctx.db.insert("armyMarches", {
         kingdomId: atk.kingdomId,
-        targetCellId: "52,0",
-        targetQ: 52,
+        targetCellId: "102,0",
+        targetQ: 102,
         targetR: 0,
-        distance: 52,
+        distance: 102,
         units: [{ unitType: "infanteria", level: 1, count: 40 }],
         startedAt: T0 - 1000,
         durationMs: 10_000,
@@ -242,10 +243,10 @@ describe("Fase 3 — Bloque B: Reducción del mapa sin duplicación de tropas y 
       // 2. Marcha completada exterior (NO debe devolver tropas ni borrarse)
       completedMarchId = await ctx.db.insert("armyMarches", {
         kingdomId: atk.kingdomId,
-        targetCellId: "53,0",
-        targetQ: 53,
+        targetCellId: "103,0",
+        targetQ: 103,
         targetR: 0,
-        distance: 53,
+        distance: 103,
         units: [{ unitType: "infanteria", level: 1, count: 75 }],
         startedAt: T0 - 20_000,
         durationMs: 10_000,
@@ -256,10 +257,10 @@ describe("Fase 3 — Bloque B: Reducción del mapa sin duplicación de tropas y 
       // 3. Marcha cancelada exterior (NO debe devolver tropas ni borrarse)
       cancelledMarchId = await ctx.db.insert("armyMarches", {
         kingdomId: atk.kingdomId,
-        targetCellId: "54,0",
-        targetQ: 54,
+        targetCellId: "104,0",
+        targetQ: 104,
         targetR: 0,
-        distance: 54,
+        distance: 104,
         units: [{ unitType: "infanteria", level: 1, count: 60 }],
         startedAt: T0 - 15_000,
         durationMs: 10_000,
@@ -272,10 +273,10 @@ describe("Fase 3 — Bloque B: Reducción del mapa sin duplicación de tropas y 
       // 4. Marcha ya procesada (unitsRefundedAt presente, NO debe devolver tropas)
       alreadyRefundedMarchId = await ctx.db.insert("armyMarches", {
         kingdomId: atk.kingdomId,
-        targetCellId: "55,0",
-        targetQ: 55,
+        targetCellId: "105,0",
+        targetQ: 105,
         targetR: 0,
-        distance: 55,
+        distance: 105,
         units: [{ unitType: "infanteria", level: 1, count: 50 }],
         startedAt: T0 - 5_000,
         durationMs: 10_000,
@@ -299,10 +300,10 @@ describe("Fase 3 — Bloque B: Reducción del mapa sin duplicación de tropas y 
       });
       linkedMarchId = await ctx.db.insert("armyMarches", {
         kingdomId: atk.kingdomId,
-        targetCellId: "56,0",
-        targetQ: 56,
+        targetCellId: "106,0",
+        targetQ: 106,
         targetR: 0,
-        distance: 56,
+        distance: 106,
         units: [{ unitType: "infanteria", level: 1, count: 30 }],
         startedAt: T0 - 1000,
         durationMs: 10_000,
@@ -654,14 +655,14 @@ describe("Fase 3 — Bloque D: Privacidad del mapa, orden de autorización y equ
     const tB = await kB.asUser.query(api.territories.getKingdomTerritories, { kingdomId: kB.kingdomId });
     const capitalB = tB.homeTerritoryId!;
 
-    // 1. Usuario NO autenticado: consulta pública global solo expone geografía pública (7.651 celdas, sin dueños/capitales)
+    // 1. Usuario NO autenticado: consulta pública global solo expone geografía pública (30.301 celdas, sin dueños/capitales)
     const anonFull = await t.query(api.territories.getWorldMap, {});
     const anonCompact = await t.query(api.territories.getWorldMapCompact, {});
-    expect(anonFull.totalCells).toBe(7651);
-    expect(anonFull.cells).toHaveLength(7651);
+    expect(anonFull.totalCells).toBe(30301);
+    expect(anonFull.cells).toHaveLength(30301);
     expect(anonFull.kingdomLegend).toEqual([]);
     expect(anonFull.cells.every((c) => c.ownerKingdomId === null && c.ownerName === null && c.isHome === false)).toBe(true);
-    expect(anonCompact.totalCells).toBe(7651);
+    expect(anonCompact.totalCells).toBe(30301);
     expect(anonCompact.visibleCells).toEqual([]);
     expect(anonCompact.kingdomLegend).toEqual([]);
 

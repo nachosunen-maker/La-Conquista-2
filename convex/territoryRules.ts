@@ -1,6 +1,6 @@
 /**
  * LA CONQUISTA — REGLAS PURAS DEL MAPA Y TERRITORIOS (Bloque G, D-22 a D-26)
- * Mapa hexagonal canónico con coordenadas axiales (q, r), radio 50 → 7.651 celdas (1 + 3 × 50 × 51).
+ * Mapa hexagonal canónico con coordenadas axiales (q, r), radio 100 → 30.301 celdas (1 + 3 × 100 × 101).
  * Referencia histórica: radio 10 → 331 celdas. Sin acceso a Convex.
  */
 import {
@@ -89,6 +89,9 @@ export function terrainForCell(q: number, r: number, seed: number = MAP.WORLD_SE
   // Preservación histórica: las casillas en la frontera original de radio 10 que eran costa
   // conservan íntegramente su terreno para garantizar la compatibilidad con los 331 hexágonos originales
   if (distance === 10 && h % 2 === 0) return "costa";
+  // Preservación histórica (ampliación 2026-12-14): el anillo de costa del borde anterior
+  // de radio 50 se conserva tal cual; las ciudades existentes no cambian de terreno.
+  if (distance === MAP.PREVIOUS_RADIUS && h % 2 === 0) return "costa";
   if (distance === radius && h % 2 === 0) return "costa";
   const total = INLAND_WEIGHTS.reduce((sum, entry) => sum + entry.weight, 0);
   let roll = h % total;
@@ -105,7 +108,7 @@ export function canonicalWorldCellCount(radius: number = MAP.RADIUS): number {
   return 1 + 3 * radius * (radius + 1);
 }
 
-/** [MAPA CANÓNICO] Todas las celdas del disco hexagonal completo (7.651 con radio 50; histórico: 331 con radio 10). */
+/** [MAPA CANÓNICO] Todas las celdas del disco hexagonal completo (30.301 con radio 100; histórico: 7.651 con radio 50 y 331 con radio 10). */
 export function generateWorldCells(radius: number = MAP.RADIUS, seed: number = MAP.WORLD_SEED): WorldCell[] {
   const cells: WorldCell[] = [];
   for (let q = -radius; q <= radius; q++) {
@@ -205,7 +208,7 @@ export interface CivilizationAnchorVerification {
  * Verifica matemáticamente las 12 anclas de civilización en `CIVILIZATION_ZONES`:
  * 1. Todas dentro del mapa de radio R.
  * 2. Todas son coordenadas enteras válidas.
- * 3. Distancia hexagonal mínima entre dos anclas distintas (21 para las 12 anclas canónicas).
+ * 3. Distancia hexagonal mínima entre dos anclas distintas (42 para las 12 anclas canónicas).
  * 4. Sin anclas duplicadas.
  */
 export function verifyCivilizationAnchors(radius: number = MAP.RADIUS): CivilizationAnchorVerification {
@@ -313,20 +316,20 @@ export interface WorldSpawnGeometryAnalysis {
   readonly constructivePlacement: ReadonlyArray<HexCoord>;
   readonly constructiveMinPairwiseDistance: number | null;
   readonly constructiveVerified: boolean;
-  readonly constructiveClusterCountAtBand30: number;
+  readonly constructiveClusterCountAtBandMax: number;
   readonly notes: string;
 }
 
 /**
  * Análisis geométrico riguroso de empaquetamiento hexagonal sobre el disco canónico de radio R.
  *
- * Para R = 50 y separación mínima d_min = 20:
- * - Radio del disco de exclusión disjunto: r_ex = floor((20 - 1) / 2) = 9.
- * - Disco completo de radio 9: 1 + 3 × 9 × 10 = 271 celdas.
- * - Intersección mínima real entre el disco de radio 9 y el mapa de radio 50 (verificada
- *   exhaustivamente en las 7.651 posiciones válidas): 100 celdas (vértices del borde).
- * - Cota superior conservadora válida: floor(7.651 / 100) = 76 capitales.
- *   (Es una cota superior, NO una afirmación de que quepan 76 capitales.)
+ * Para R = 100 y separación mínima d_min = 40:
+ * - Radio del disco de exclusión disjunto: r_ex = floor((40 - 1) / 2) = 19.
+ * - Disco completo de radio 19: 1 + 3 × 19 × 20 = 1.141 celdas.
+ * - Intersección mínima real entre el disco de radio 19 y el mapa de radio 100 (verificada
+ *   exhaustivamente en las 30.301 posiciones válidas): 400 celdas (vértices del borde).
+ * - Cota superior conservadora válida: floor(30.301 / 400) = 75 capitales.
+ *   (Es una cota superior, NO una afirmación de que quepan 75 capitales.)
  * - La distribución constructiva se devuelve explícitamente y se verifica por parejas.
  */
 export function analyzeWorldSpawnGeometry(
@@ -429,7 +432,7 @@ export function analyzeWorldSpawnGeometry(
     constructivePlacement,
     constructiveMinPairwiseDistance,
     constructiveVerified,
-    constructiveClusterCountAtBand30: clusterPlaced.length,
+    constructiveClusterCountAtBandMax: clusterPlaced.length,
     notes:
       `En radio ${radius} (${totalCells} celdas, diámetro ${diameter}) con separación mínima ${separationMin}: ` +
       `el disco de exclusión tiene radio ${exclusionDiskRadius} (${fullExclusionDiskCells} celdas completo), ` +
@@ -1298,7 +1301,7 @@ function computeDeterministicPlanFingerprint(payload: string): string {
  * NO modifica datos persistidos.
  *
  * Criterios de correcta ubicación:
- * 1. Dentro del mapa de radio 50.
+ * 1. Dentro del mapa de radio 100.
  * 2. Capital coherente con la región de su civilización (`CIVILIZATION_ZONES`).
  * 3. Separación mínima >= 20 hexágonos respecto a todas las demás capitales.
  * 4. Banda objetivo [20, 30] entre reinos de la misma civilización cuando es geométricamente posible.

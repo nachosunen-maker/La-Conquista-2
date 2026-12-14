@@ -36,7 +36,8 @@ export function runTerritoryValidationTests(): TerritoryTestResult[] {
     (cell) =>
       cell.terrain !== "costa" ||
       hexDistance(cell, { q: 0, r: 0 }) === MAP.RADIUS ||
-      hexDistance(cell, { q: 0, r: 0 }) === MAP.HISTORICAL_RADIUS
+      hexDistance(cell, { q: 0, r: 0 }) === MAP.HISTORICAL_RADIUS ||
+      hexDistance(cell, { q: 0, r: 0 }) === MAP.PREVIOUS_RADIUS
   );
   const historicalWorld = generateWorldCells(MAP.HISTORICAL_RADIUS, MAP.WORLD_SEED);
   const historicalPreserved = historicalWorld.length === 331 && historicalWorld.every((cell) => {
@@ -200,8 +201,8 @@ export function runTerritoryValidationTests(): TerritoryTestResult[] {
       details: `Línea (0,0)→(3,-1): ${line.map((c) => `${c.q},${c.r}`).join(" ")}; media ponderada mixta: ${mixedAverage} (esperado ${expectedAverage}); distancia 0: ${zero}`,
     },
     {
-      test: "Mundo hexagonal ampliado a radio 50 con 7.651 celdas únicas, fórmula N=1+3r(r+1) y conservación de las 331 originales (D-23, D-25)",
-      passed: world.length === 7651 && ids.size === 7651 && world.every((cell, index) => cell.terrain === worldAgain[index].terrain) &&
+      test: "Mundo hexagonal ampliado a radio 100 con 30.301 celdas únicas, fórmula N=1+3r(r+1) y conservación de las 331 originales (D-23, D-25)",
+      passed: world.length === 30301 && ids.size === 30301 && world.every((cell, index) => cell.terrain === worldAgain[index].terrain) &&
         terrainForCell(3, -2) === terrainForCell(3, -2) && coastOnlyAtValidLocations && historicalPreserved && Object.keys(terrainCounts).length >= 5 &&
         parseCellId("-3,7")?.q === -3 && parseCellId("x") === null,
       details: `Celdas ${world.length}; 331 originales intactas: ${historicalPreserved}; terrenos: ${Object.entries(terrainCounts).map(([k, n]) => `${k}=${n}`).join(", ")}`,
@@ -293,7 +294,7 @@ export function runTerritoryValidationTests(): TerritoryTestResult[] {
         civilization: "vikingos",
         existingKingdoms: existingSpawns,
       });
-      const geometry = analyzeWorldSpawnGeometry(50, 20, 30);
+      const geometry = analyzeWorldSpawnGeometry(); // canónico: R=100, banda [40, 60]
 
       return [
         {
@@ -312,26 +313,26 @@ export function runTerritoryValidationTests(): TerritoryTestResult[] {
           details: `Rechazo en 100: ${!claimAtCap.success}; saneo 115→${cleanupPlan1.keptCellIds.length} (liberados=${cleanupPlan1.releasedCellIds.length}); maxDistConservada=${maxKeptDist}<=minDistLiberada=${minReleasedDist}; 2ª ejecución idempotente: ${cleanupPlan2.skipped}`,
         },
         {
-          test: "Aparición por zonas de civilización, banda [20, 30] hex y análisis geométrico por intersección real (Bloque A)",
+          test: "Aparición por zonas de civilización, banda [40, 60] hex y análisis geométrico por intersección real (Bloque A)",
           passed:
             Object.keys(CIVILIZATION_ZONES).length === 12 &&
             rom1.cell?.q === CIVILIZATION_ZONES.romanos.q &&
             rom1.cell?.r === CIVILIZATION_ZONES.romanos.r &&
             rom2.withinTargetBand &&
             rom2.nearestDistance !== null &&
-            rom2.nearestDistance >= 20 &&
-            rom2.nearestDistance <= 30 &&
+            rom2.nearestDistance >= 40 &&
+            rom2.nearestDistance <= 60 &&
             vik1.cell?.q === CIVILIZATION_ZONES.vikingos.q &&
             vik1.cell?.r === CIVILIZATION_ZONES.vikingos.r &&
-            geometry.totalCells === 7651 &&
-            geometry.diameter === 100 &&
-            geometry.fullExclusionDiskCells === 271 &&
-            geometry.minDiskIntersectionCells === 100 &&
-            geometry.conservativeIntersectionUpperBound === 76 &&
+            geometry.totalCells === 30301 &&
+            geometry.diameter === 200 &&
+            geometry.fullExclusionDiskCells === 1141 &&
+            geometry.minDiskIntersectionCells === 400 &&
+            geometry.conservativeIntersectionUpperBound === 75 &&
             geometry.constructiveVerified &&
-            geometry.constructiveClusterCountAtBand30 >= 1 &&
-            geometry.constructiveGreedyCountAtMinSeparation >= 15,
-          details: `Romanos 1 en ${rom1.cell?.cellId}; Romanos 2 a dist=${rom2.nearestDistance} (banda=${rom2.withinTargetBand}); Vikingos en su ancla: ${vik1.cell?.cellId}; intersección mín=${geometry.minDiskIntersectionCells}, cota superior conservadora=${geometry.conservativeIntersectionUpperBound}, constructivo=${geometry.constructiveGreedyCountAtMinSeparation}, clúster diam=30=${geometry.constructiveClusterCountAtBand30}`,
+            geometry.constructiveClusterCountAtBandMax >= 1 &&
+            geometry.constructiveGreedyCountAtMinSeparation >= 25,
+          details: `Romanos 1 en ${rom1.cell?.cellId}; Romanos 2 a dist=${rom2.nearestDistance} (banda=${rom2.withinTargetBand}); Vikingos en su ancla: ${vik1.cell?.cellId}; intersección mín=${geometry.minDiskIntersectionCells}, cota superior conservadora=${geometry.conservativeIntersectionUpperBound}, constructivo=${geometry.constructiveGreedyCountAtMinSeparation}, clúster diam=60=${geometry.constructiveClusterCountAtBandMax}`,
         },
       ];
     })(),

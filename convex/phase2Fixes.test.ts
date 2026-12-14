@@ -363,7 +363,7 @@ describe("Corrección 3 — Niebla de guerra coherente en getWorldMap y getWorld
     expect(compactA.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(false);
 
     // 4. Celda en estado "exploring" (expedición en curso) NO filtra propietario ni terreno hasta completarse
-    const kAHomeId = await t.run(async (ctx) => (await ctx.db.get(kA.kingdomId))?.homeTerritoryId ?? "0,34");
+    const kAHomeId = await t.run(async (ctx) => (await ctx.db.get(kA.kingdomId))?.homeTerritoryId ?? "0,68");
     const [kAq, kAr] = kAHomeId.split(",").map(Number);
     const expTargetId = `${kAq + 2},${kAr}`;
     await t.run(async (ctx) => {
@@ -411,7 +411,8 @@ describe("Corrección 3 — Niebla de guerra coherente en getWorldMap y getWorld
     expect(revealedCompact?.isHome).toBe(true);
     expect(mapAfter.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(true);
     expect(compactAfter.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(true);
-  });
+    // Timeout amplio: getWorldMap proyecta las 30.301 celdas (radio 100).
+  }, 30_000);
 });
 
 describe("Corrección 4 — Reducción del mapa unificada (MAP.RADIUS, dryRun, capitales protegidas e idempotencia)", () => {
@@ -452,7 +453,7 @@ describe("Corrección 4 — Reducción del mapa unificada (MAP.RADIUS, dryRun, c
     expect(realRes.explorationsDeleted).toBe(1);
 
     // Verificar que se conservó la capital inicial regional, la celda interior (30,0) y la capital exterior protegida
-    const initialHome = await t.run(async (ctx) => (await ctx.db.get(k.kingdomId))?.homeTerritoryId ?? "0,34");
+    const initialHome = await t.run(async (ctx) => (await ctx.db.get(k.kingdomId))?.homeTerritoryId ?? "0,68");
     const remaining = await t.run(async (ctx) => ctx.db.query("territories").collect());
     expect(remaining.map((c) => c.cellId).sort()).toEqual([initialHome, "30,0", `${MAP.RADIUS + 3},0`].sort());
 

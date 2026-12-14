@@ -38,30 +38,30 @@ function identity(subject: string) {
 }
 
 describe("Puntos 3+4 — Geometría hexagonal, culling, cámara y arquitectura visual", () => {
-  test("Disco hexagonal canónico R=50 exacto: 7.651 celdas, sin duplicados, determinista y cacheado", () => {
+  test("Disco hexagonal canónico R=100 exacto: 30.301 celdas, sin duplicados, determinista y cacheado", () => {
     const worldA = getCachedStaticWorld(MAP.RADIUS, MAP.WORLD_SEED, BASE_HEX_SIZE);
     const worldB = getCachedStaticWorld(MAP.RADIUS, MAP.WORLD_SEED, BASE_HEX_SIZE);
 
     expect(worldA).toBe(worldB); // Misma referencia en caché (0 reconstrucción)
-    expect(worldA.radius).toBe(50);
+    expect(worldA.radius).toBe(100);
     expect(worldA.seed).toBe(20261017);
-    expect(worldA.totalCells).toBe(1 + 3 * 50 * 51);
-    expect(worldA.totalCells).toBe(7651);
+    expect(worldA.totalCells).toBe(1 + 3 * 100 * 101);
+    expect(worldA.totalCells).toBe(30301);
 
     const seen = new Set<string>();
     for (let i = 0; i < worldA.totalCells; i++) {
       const q = worldA.cellQ[i];
       const r = worldA.cellR[i];
-      expect(isInsideWorld({ q, r }, 50)).toBe(true);
-      expect(Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r))).toBeLessThanOrEqual(50);
+      expect(isInsideWorld({ q, r }, 100)).toBe(true);
+      expect(Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r))).toBeLessThanOrEqual(100);
       const id = cellId(q, r);
       expect(seen.has(id)).toBe(false);
       seen.add(id);
     }
-    expect(seen.size).toBe(7651);
+    expect(seen.size).toBe(30301);
   });
 
-  test("Conversión axial <-> píxel exacta en los 7.651 centros y perturbaciones dentro del radio inscrito", () => {
+  test("Conversión axial <-> píxel exacta en los 30.301 centros y perturbaciones dentro del radio inscrito", () => {
     const world = getCachedStaticWorld(MAP.RADIUS, MAP.WORLD_SEED, BASE_HEX_SIZE);
     const inradius = (Math.sqrt(3) / 2) * BASE_HEX_SIZE;
 
@@ -130,7 +130,7 @@ describe("Puntos 3+4 — Geometría hexagonal, culling, cámara y arquitectura v
         }
       }
 
-      // Verificar contra barrido exhaustivo de los 7.651 hexes: ninguno visible en pantalla puede faltar
+      // Verificar contra barrido exhaustivo de los 30.301 hexes: ninguno visible en pantalla puede faltar
       let strictlyOnScreen = 0;
       for (let i = 0; i < world.totalCells; i++) {
         const idx = world.cellFlatIndex[i];
@@ -252,8 +252,8 @@ describe("Puntos 3+4 — Backend getWorldMapCompact optimizado y seguridad de ni
 
     // 1. Consulta global sin kingdomId: no expone reinos ni celdas privadas
     const anon = await t.query(api.territories.getWorldMapCompact, {});
-    expect(anon.radius).toBe(50);
-    expect(anon.totalCells).toBe(7651);
+    expect(anon.radius).toBe(100);
+    expect(anon.totalCells).toBe(30301);
     expect(anon.worldSeed).toBe(20261017);
     expect(anon.visibleCells).toEqual([]);
     expect(anon.recentDiscoveries).toEqual([]);
@@ -287,8 +287,8 @@ describe("Puntos 3+4 — Backend getWorldMapCompact optimizado y seguridad de ni
     const compactA = await userA.query(api.territories.getWorldMapCompact, { kingdomId: kingdomAId });
     const terrA = await userA.query(api.territories.getKingdomTerritories, { kingdomId: kingdomAId });
 
-    expect(compactA.radius).toBe(50);
-    expect(compactA.totalCells).toBe(7651);
+    expect(compactA.radius).toBe(100);
+    expect(compactA.totalCells).toBe(30301);
     expect(compactA.homeTerritoryId).toBe(terrA.homeTerritoryId);
     expect(compactA.exploredCount).toBe(terrA.exploredCount);
     expect(compactA.recentDiscoveries).toEqual(terrA.recentDiscoveries);

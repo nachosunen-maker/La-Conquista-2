@@ -223,7 +223,13 @@ describe("P0 liquidación: nada opera sobre la foto anterior", () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await found(t, "user-a", "Reino A");
     // Premio de etapa 2: recursos + bonus de producción ×1,05 durante 1 día.
+    // Mercado a nivel 5: con el ancla romana en río (radio 100) la producción de
+    // 2 días llenaría el almacén base y el cobro se rechazaría por capacidad.
     await t.run(async (ctx) => {
+      const buildings = await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect();
+      const mercado = buildings.find((b: any) => b.buildingType === "mercado");
+      if (mercado) await ctx.db.patch(mercado._id, { level: 5 });
+      else await ctx.db.insert("buildings", { kingdomId, buildingType: "mercado", level: 5 });
       await ctx.db.insert("missionProgress", {
         kingdomId,
         progressId: "stage:2",

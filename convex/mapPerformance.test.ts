@@ -94,7 +94,7 @@ function buildSyntheticVisibleCells(
   return cells;
 }
 
-describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste acotado (<=101) y concurrencia (<=8)", () => {
+describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste acotado (<=201) y concurrencia (<=8)", () => {
   const allCells = generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED);
   const byContiguous = [...allCells].sort((a, b) => hexDistance(a, { q: 0, r: 0 }) - hexDistance(b, { q: 0, r: 0 }));
   // Índice simulado del mundo completo por columna q para verificar documentos recuperados vs descartados
@@ -111,7 +111,7 @@ describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste ac
     col.sort((a, b) => a.r - b.r);
   }
 
-  /** Selecciona N celdas máximamente dispersas en todo el disco (paso primo coprimo con 7.651). */
+  /** Selecciona N celdas máximamente dispersas en todo el disco (paso primo coprimo con 30.301). */
   function pickDispersed(count: number) {
     const picked: typeof allCells = [];
     const stride = 769; // primo grande -> máxima dispersión axial en columnas y filas
@@ -129,46 +129,46 @@ describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste ac
   }
 
   test("Invarianza por columna: añadir territorios dentro de una misma columna q (central, extrema o fragmentada) NO aumenta el número de consultas", () => {
-    // Columna central q = 0 (n(0) = 101) con intervalos fuertemente fragmentados
+    // Columna central q = 0 (n(0) = 201) con intervalos fuertemente fragmentados
     const fragmentedCenter: string[] = [];
-    for (let r = -50; r <= 50; r += 5) fragmentedCenter.push(cellId(0, r));
+    for (let r = -100; r <= 100; r += 5) fragmentedCenter.push(cellId(0, r));
     const planFrag1 = buildKnownColumnQueries(fragmentedCenter.slice(0, 3), new Set(), MAP.RADIUS);
     const planFragAll = buildKnownColumnQueries(fragmentedCenter, new Set(), MAP.RADIUS);
     expect(planFrag1.columns.length).toBe(1);
     expect(planFragAll.columns.length).toBe(1);
-    expect(planFragAll.columns[0]).toMatchObject({ q: 0, rMin: -50, rMax: 50, targetCount: fragmentedCenter.length });
+    expect(planFragAll.columns[0]).toMatchObject({ q: 0, rMin: -100, rMax: 100, targetCount: fragmentedCenter.length });
 
-    // Columnas extremas q = -50 (r ∈ [0, 50], n(-50) = 51) y q = 50 (r ∈ [-50, 0], n(50) = 51)
+    // Columnas extremas q = -100 (r ∈ [0, 100], n(-100) = 101) y q = 100 (r ∈ [-100, 0], n(100) = 101)
     const extremes = [
-      cellId(-50, 0), cellId(-50, 25), cellId(-50, 50),
-      cellId(50, -50), cellId(50, -25), cellId(50, 0),
+      cellId(-100, 0), cellId(-100, 50), cellId(-100, 100),
+      cellId(100, -100), cellId(100, -50), cellId(100, 0),
     ];
     const planExt = buildKnownColumnQueries(extremes, new Set(), MAP.RADIUS);
     expect(planExt.columns.length).toBe(2);
-    expect(planExt.geometricColumnUpperBound).toBe(51 + 51);
+    expect(planExt.geometricColumnUpperBound).toBe(101 + 101);
   });
 
   test("Validación estricta de coordenadas inválidas y deduplicación", () => {
     const noisy = [
       "0,0", "0,0", "0,1", "0,1",
-      "51,0", "-51,0", "30,30", "-30,-30", "invalid", "", "NaN,5",
-      "-50,50", "50,-50",
+      "101,0", "-101,0", "60,60", "-60,-60", "invalid", "", "NaN,5",
+      "-100,100", "100,-100",
     ];
     const plan = buildKnownColumnQueries(noisy, new Set(["0,0"]), MAP.RADIUS);
-    expect(plan.validUniqueKnownCount).toBe(4); // 0,0 ; 0,1 ; -50,50 ; 50,-50
+    expect(plan.validUniqueKnownCount).toBe(4); // 0,0 ; 0,1 ; -100,100 ; 100,-100
     expect(plan.missingTargetCount).toBe(3); // excluye 0,0 ya cargada
     expect(plan.invalidOrDuplicateSkipped).toBe(9);
-    expect(plan.columns.map((c) => c.q)).toEqual([-50, 0, 50]);
+    expect(plan.columns.map((c) => c.q)).toEqual([-100, 0, 100]);
   });
 
-  test("Escenarios obligatorios (10/500 contiguos, 10/500/2000 dispersos adversos, 7651 completo): <=101 consultas, <=8 concurrentes, 0 fugas y métricas exactas", async () => {
+  test("Escenarios obligatorios (10/500 contiguos, 10/500/2000 dispersos adversos, 30301 completo): <=201 consultas, <=8 concurrentes, 0 fugas y métricas exactas", async () => {
     const scenarios = [
       { name: "10_contiguos", cells: byContiguous.slice(0, 10) },
       { name: "10_dispersos", cells: pickDispersed(10) },
       { name: "500_contiguos", cells: byContiguous.slice(0, 500) },
       { name: "500_dispersos", cells: pickDispersed(500) },
       { name: "2000_dispersos", cells: pickDispersed(2000) },
-      { name: "7651_completo", cells: allCells },
+      { name: "30301_completo", cells: allCells },
     ];
 
     const summaryTable: Array<Record<string, number | string>> = [];
@@ -180,8 +180,8 @@ describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste ac
 
       // Límites matemáticos estrictos
       expect(plan.columns.length).toBeLessThanOrEqual(MAX_MAP_COLUMN_QUERIES);
-      expect(plan.columns.length).toBeLessThanOrEqual(101);
-      expect(plan.geometricColumnUpperBound).toBeLessThanOrEqual(7651);
+      expect(plan.columns.length).toBeLessThanOrEqual(201);
+      expect(plan.geometricColumnUpperBound).toBeLessThanOrEqual(30301);
 
       const { docs, metrics } = await executeBoundedColumnQueries(
         plan.columns,
@@ -198,7 +198,7 @@ describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste ac
 
       // Verificaciones obligatorias
       expect(metrics.indexedQueriesCount).toBe(plan.columns.length);
-      expect(metrics.indexedQueriesCount).toBeLessThanOrEqual(101);
+      expect(metrics.indexedQueriesCount).toBeLessThanOrEqual(201);
       expect(metrics.maxObservedConcurrency).toBeLessThanOrEqual(8);
       expect(metrics.docsAcceptedCount).toBe(sc.cells.length - alreadyLoaded.size);
       expect(docs.length).toBe(sc.cells.length - alreadyLoaded.size);
@@ -227,10 +227,10 @@ describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste ac
 
     console.info("[Bloque 1 — Escenarios obligatorios]", JSON.stringify(summaryTable));
 
-    // Verificar cota exacta en el mapa completo (7.651): 101 columnas y suma geométrica 7.651
-    const fullRow = summaryTable.find((r) => r.scenario === "7651_completo")!;
-    expect(fullRow.queries).toBe(101);
-    expect(fullRow.upperBoundDocs).toBe(7651);
+    // Verificar cota exacta en el mapa completo (30.301): 201 columnas y suma geométrica 30.301
+    const fullRow = summaryTable.find((r) => r.scenario === "30301_completo")!;
+    expect(fullRow.queries).toBe(201);
+    expect(fullRow.upperBoundDocs).toBe(30301);
     expect(fullRow.maxConcurrency).toBe(8);
   });
 
@@ -321,20 +321,20 @@ describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste ac
     // Verificar métricas reales devueltas por getWorldMapCompactWithDiagnostics (sin descartarlas)
     const diag = await userA.query(internal.territories.getWorldMapCompactWithDiagnostics, { kingdomId: kingdomA._id });
     expect(diag.metrics.indexedQueriesCount).toBeGreaterThan(0);
-    expect(diag.metrics.indexedQueriesCount).toBeLessThanOrEqual(101);
+    expect(diag.metrics.indexedQueriesCount).toBeLessThanOrEqual(201);
     expect(diag.metrics.maxObservedConcurrency).toBeLessThanOrEqual(8);
     expect(diag.metrics.duplicatesDetected).toBe(0);
     expect(diag.metrics.errors).toEqual([]);
     expect(diag.metrics.docsRetrievedCount).toBe(diag.metrics.docsAcceptedCount + diag.metrics.docsDiscardedCount);
   });
 
-  test("Duplicados e inconsistencias en territories: límite centinela 7651+101=7752, detección y error controlado sin resultados parciales", async () => {
-    // 1. Verificar límite teórico con centinela en mapa completo (7.651 + 101 = 7.752)
-    expect(MAX_THEORETICAL_DOCS_WITH_SENTINEL).toBe(7752);
+  test("Duplicados e inconsistencias en territories: límite centinela 30301+201=30502, detección y error controlado sin resultados parciales", async () => {
+    // 1. Verificar límite teórico con centinela en mapa completo (30.301 + 201 = 30.502)
+    expect(MAX_THEORETICAL_DOCS_WITH_SENTINEL).toBe(30502);
     const fullPlan = buildKnownColumnQueries(allCells.map((c) => c.cellId), new Set(), MAP.RADIUS);
-    expect(fullPlan.columns.length).toBe(101);
-    expect(fullPlan.theoreticalMaxRangeDocs).toBe(7651);
-    expect(fullPlan.theoreticalMaxRangeDocsWithSentinel).toBe(7752);
+    expect(fullPlan.columns.length).toBe(201);
+    expect(fullPlan.theoreticalMaxRangeDocs).toBe(30301);
+    expect(fullPlan.theoreticalMaxRangeDocsWithSentinel).toBe(30502);
 
     // 2. Simular documento duplicado en una columna (dispara centinela take(maxRangeSpan + 1))
     const colPlan = buildKnownColumnQueries(["0,0", "0,1"], new Set(), MAP.RADIUS);
@@ -391,13 +391,13 @@ describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste ac
 });
 
 describe("Bloque A — Distribución geográfica, anclas, geometría por intersección y auditoría de reinos existentes", () => {
-  test("Verificación matemática de las 12 anclas de civilización: válidas, enteras, sin duplicados y distancia mínima 21", () => {
+  test("Verificación matemática de las 12 anclas de civilización: válidas, enteras, sin duplicados y distancia mínima 42", () => {
     const check = verifyCivilizationAnchors(MAP.RADIUS);
     expect(check.totalAnchors).toBe(12);
     expect(check.allInsideMap).toBe(true);
     expect(check.allIntegerCoords).toBe(true);
     expect(check.hasDuplicates).toBe(false);
-    expect(check.minPairwiseDistance).toBe(21);
+    expect(check.minPairwiseDistance).toBe(42);
     expect(check.isValid).toBe(true);
   });
 
@@ -411,11 +411,21 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
     expect(g.constructiveVerified).toBe(true);
     expect(g.constructiveMinPairwiseDistance).toBeGreaterThanOrEqual(20);
     expect(g.constructivePlacement.length).toBe(g.constructiveGreedyCountAtMinSeparation);
+
+    // Geometría canónica vigente (R=100, d_min=40): disco completo 1.141, intersección mínima 400, cota 75
+    const gc = analyzeWorldSpawnGeometry();
+    expect(gc.totalCells).toBe(30301);
+    expect(gc.exclusionDiskRadius).toBe(19);
+    expect(gc.fullExclusionDiskCells).toBe(1141);
+    expect(gc.minDiskIntersectionCells).toBe(400);
+    expect(gc.conservativeIntersectionUpperBound).toBe(75);
+    expect(gc.constructiveVerified).toBe(true);
+    expect(gc.constructiveMinPairwiseDistance).toBeGreaterThanOrEqual(40);
   });
 
-  test("Asignación de capitales respeta siempre el ancla regional (sin usar el centro por defecto) y prioriza d >= 20", async () => {
+  test("Asignación de capitales respeta siempre el ancla regional (sin usar el centro por defecto) y prioriza d >= 40", async () => {
     const worldCells = generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED);
-    // Primera capital del mundo (romanos) -> debe caer en su ancla (0, 34), NO en (0, 0)
+    // Primera capital del mundo (romanos) -> debe caer en su ancla (0, 68), NO en (0, 0)
     const first = chooseHomeCellWithDiagnostics(worldCells, new Set(), [], {
       civilization: "romanos",
       existingKingdoms: [],
@@ -435,9 +445,9 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
       monarchName: "Rómulo",
     });
     const terr1 = await user1.query(api.territories.getKingdomTerritories, { kingdomId: k1._id });
-    expect(terr1.homeTerritoryId).toBe("0,34");
+    expect(terr1.homeTerritoryId).toBe("0,68");
 
-    // Segundo reino de otra civilización (vikingos) recibe su ancla (-34, 0)
+    // Segundo reino de otra civilización (vikingos) recibe su ancla (-68, 0)
     const user2 = t.withIdentity(identity("anchor-second-user"));
     const k2 = await user2.mutation(api.economy.getOrInitializeKingdom, {
       name: "Fiordo Alfa",
@@ -446,10 +456,10 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
       monarchName: "Bjorn",
     });
     const terr2 = await user2.query(api.territories.getKingdomTerritories, { kingdomId: k2._id });
-    expect(terr2.homeTerritoryId).toBe("-34,0");
+    expect(terr2.homeTerritoryId).toBe("-68,0");
   });
 
-  test("Optimizador multi-reino determinista separa solución en banda, solo separación mínima e inviabilidad demostrada (N > 76)", () => {
+  test("Optimizador multi-reino determinista separa solución en banda, solo separación mínima e inviabilidad demostrada (N > 75)", () => {
     const reqs12 = Object.keys(CIVILIZATION_ZONES).map((civ, i) => ({
       kingdomId: `k-${String(i).padStart(2, "0")}`,
       civilization: civ,
@@ -461,17 +471,17 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
     expect(runA.assignments).toEqual(runB.assignments);
     expect(runA.verifiedAllPairwiseDistances).toBe(true);
     expect(runA.allMeetMinSeparation).toBe(true);
-    expect(runA.minPairwiseDistance).toBe(21);
+    expect(runA.minPairwiseDistance).toBe(42);
     expect(runA.status).toBe("solution_in_target_band");
 
-    // Inviabilidad demostrada cuando N > 76
+    // Inviabilidad demostrada cuando N > 75
     const reqs80 = Array.from({ length: 80 }, (_, i) => ({
       kingdomId: `k-${i}`,
       civilization: "romanos",
     }));
     const infeasible = optimizeKingdomDistribution(reqs80, MAP.RADIUS);
     expect(infeasible.status).toBe("proven_infeasible");
-    expect(infeasible.upperBoundAtMinSeparation).toBe(76);
+    expect(infeasible.upperBoundAtMinSeparation).toBe(75);
   });
 
   test("Auditoría geográfica de reinos existentes detecta conflictos, bloqueos de integridad y NO modifica la base de datos", async () => {
@@ -480,8 +490,8 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
         kingdomId: "k1",
         name: "Roma",
         civilization: "romanos",
-        homeTerritoryId: "0,34",
-        persistedHomeCell: { cellId: "0,34", q: 0, r: 34, ownerKingdomId: "k1", isHome: true },
+        homeTerritoryId: "0,68",
+        persistedHomeCell: { cellId: "0,68", q: 0, r: 34, ownerKingdomId: "k1", isHome: true },
         ownedTerritoryCount: 1,
         activeMarchesCount: 0,
         activeChallengesCount: 0,
@@ -491,8 +501,8 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
         kingdomId: "k2",
         name: "Roma Cercana Libre",
         civilization: "romanos",
-        homeTerritoryId: "0,30",
-        persistedHomeCell: { cellId: "0,30", q: 0, r: 30, ownerKingdomId: "k2", isHome: true },
+        homeTerritoryId: "0,64",
+        persistedHomeCell: { cellId: "0,64", q: 0, r: 64, ownerKingdomId: "k2", isHome: true },
         ownedTerritoryCount: 1,
         activeMarchesCount: 0,
         activeChallengesCount: 0,
@@ -502,8 +512,8 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
         kingdomId: "k3",
         name: "Roma Cercana Bloqueada",
         civilization: "romanos",
-        homeTerritoryId: "1,33",
-        persistedHomeCell: { cellId: "1,33", q: 1, r: 33, ownerKingdomId: "k3", isHome: true },
+        homeTerritoryId: "1,67",
+        persistedHomeCell: { cellId: "1,67", q: 1, r: 67, ownerKingdomId: "k3", isHome: true },
         ownedTerritoryCount: 5,
         activeMarchesCount: 1,
         activeChallengesCount: 0,
@@ -535,7 +545,7 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
 
     expect(report.readOnlyPlan).toBe(true);
     expect(report.totalKingdoms).toBe(1);
-    expect(report.entries[0].coord).toEqual({ q: -34, r: 34 });
+    expect(report.entries[0].coord).toEqual({ q: -68, r: 68 });
     expect(afterHome).toBe(beforeHome); // 0 mutaciones
   });
 });
@@ -548,7 +558,7 @@ describe("Bloque 2 — Pruebas unitarias simuladas (Canvas headless, NO benchmar
     expect(MANDATORY_BROWSER_SCENARIOS.length).toBe(12);
   });
 
-  test("Simulación unitaria (Canvas headless): índice compacto de expediciones (5 / 50 / 200 sobre 7.651 celdas)", () => {
+  test("Simulación unitaria (Canvas headless): índice compacto de expediciones (5 / 50 / 200 sobre 30.301 celdas)", () => {
     const { canvas } = createHeadlessCanvas();
     const renderer = new MedievalMapRenderer(canvas, MAP.RADIUS, MAP.WORLD_SEED, () => createHeadlessCanvas().canvas);
     renderer.setViewport(1440, 900, 2);
@@ -561,7 +571,7 @@ describe("Bloque 2 — Pruebas unitarias simuladas (Canvas headless, NO benchmar
         kingdomId: "k-player",
         homeTerritoryId: "0,0",
         pendingClaims: 1,
-        visibleCells: buildSyntheticVisibleCells(7651, expCount),
+        visibleCells: buildSyntheticVisibleCells(30301, expCount),
         claimableAdjacentIds: new Set(["1,0", "0,1", "-1,1"]),
         activeMarches: [],
       });
@@ -687,7 +697,7 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
 
   test("1. Reino correctamente situado: no se recoloca", async () => {
     const t = convexTest(schema, modules);
-    const { kingdomId } = await createKingdomAt(t, "redist-ok-1", "Roma Fiel", "romanos", 0, 34);
+    const { kingdomId } = await createKingdomAt(t, "redist-ok-1", "Roma Fiel", "romanos", 0, 68);
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
     expect(audit.totalKingdoms).toBe(1);
     expect(audit.correctlyPositionedCount).toBe(1);
@@ -701,14 +711,14 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     expect(applied.relocatedCount).toBe(0);
     expect(applied.alreadyAlignedCount).toBe(1);
     const kDoc = await t.run((ctx) => ctx.db.get(kingdomId));
-    expect(kDoc?.homeTerritoryId).toBe("0,34");
+    expect(kDoc?.homeTerritoryId).toBe("0,68");
   });
 
   test("2. Reino de civilización incorrecta para su región: se detecta y se recoloca en su región", async () => {
     const t = convexTest(schema, modules);
-    // Romanos situado en el centro heredado (0,0) y Vikingos situado en el ancla de Árabes (34,-34)
+    // Romanos situado en el centro heredado (0,0) y Vikingos situado en el ancla de Árabes (68,-68)
     const { kingdomId: kRom } = await createKingdomAt(t, "redist-wrong-1", "Roma Perdida", "romanos", 0, 0);
-    const { kingdomId: kVik } = await createKingdomAt(t, "redist-wrong-2", "Vikingo Perdido", "vikingos", 34, -34);
+    const { kingdomId: kVik } = await createKingdomAt(t, "redist-wrong-2", "Vikingo Perdido", "vikingos", 68, -68);
 
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
     expect(audit.kingdomsRequiringRelocation).toBe(2);
@@ -725,14 +735,14 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
 
     const romDoc = await t.run((ctx) => ctx.db.get(kRom));
     const vikDoc = await t.run((ctx) => ctx.db.get(kVik));
-    expect(romDoc?.homeTerritoryId).toBe("0,34");
-    expect(vikDoc?.homeTerritoryId).toBe("-34,0");
+    expect(romDoc?.homeTerritoryId).toBe("0,68");
+    expect(vikDoc?.homeTerritoryId).toBe("-68,0");
   });
 
-  test("3. Reino a menos de 20 hexágonos: se detecta y se recoloca respetando d >= 20", async () => {
+  test("3. Reino a menos de 40 hexágonos: se detecta y se recoloca respetando d >= 40", async () => {
     const t = convexTest(schema, modules);
-    await createKingdomAt(t, "redist-close-1", "Roma I", "romanos", 0, 34);
-    await createKingdomAt(t, "redist-close-2", "Roma II", "romanos", 0, 28); // d = 6 < 20
+    await createKingdomAt(t, "redist-close-1", "Roma I", "romanos", 0, 68);
+    await createKingdomAt(t, "redist-close-2", "Roma II", "romanos", 0, 62); // d = 6 < 40
 
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
     expect(audit.kingdomsRequiringRelocation).toBe(2);
@@ -747,11 +757,11 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     expect(applied.postAuditSummary.plannedRelocations).toBe(0);
   });
 
-  test("4. Reinos de la misma civilización separados por más de 30: se detectan y se agrupan en [20, 30]", async () => {
+  test("4. Reinos de la misma civilización separados por más de 60: se detectan y se agrupan en [40, 60]", async () => {
     const t = convexTest(schema, modules);
-    // Dos reinos romanos a distancia 36 (> 30)
-    await createKingdomAt(t, "redist-far-1", "Roma Sur", "romanos", 0, 34);
-    await createKingdomAt(t, "redist-far-2", "Roma Norte", "romanos", 0, -2); // dist = 36 > 30
+    // Dos reinos romanos a distancia 64 (> 60)
+    await createKingdomAt(t, "redist-far-1", "Roma Sur", "romanos", 0, 68);
+    await createKingdomAt(t, "redist-far-2", "Roma Norte", "romanos", 0, 4); // dist = 64 > 60
 
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
     expect(audit.kingdomsRequiringRelocation).toBe(2);
@@ -765,8 +775,8 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     const postAudit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
     expect(postAudit.correctlyPositionedCount).toBe(2);
     for (const e of postAudit.entries) {
-      expect(e.nearestSameCivDistance).toBeGreaterThanOrEqual(20);
-      expect(e.nearestSameCivDistance).toBeLessThanOrEqual(30);
+      expect(e.nearestSameCivDistance).toBeGreaterThanOrEqual(40);
+      expect(e.nearestSameCivDistance).toBeLessThanOrEqual(60);
     }
   });
 
@@ -787,7 +797,7 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     expect(audit1.entries.map((e) => e.proposedHomeCellId)).toEqual(audit2.entries.map((e) => e.proposedHomeCellId));
     expect(audit1.plannedRelocations).toBe(7);
     expect(audit1.globalPlanVerifiedAllPairwise).toBe(true);
-    expect(audit1.globalPlanMinPairwiseDistance).toBeGreaterThanOrEqual(20);
+    expect(audit1.globalPlanMinPairwiseDistance).toBeGreaterThanOrEqual(40);
 
     const applied = await t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
       expectedPlanFingerprint: audit1.planFingerprint,
@@ -795,7 +805,8 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     expect(applied.relocatedCount).toBe(7);
     expect(applied.postAuditSummary.correctlyPositionedCount).toBe(7);
     expect(applied.postAuditSummary.plannedRelocations).toBe(0);
-  });
+    // Timeout amplio: el optimizador multi-reino busca sobre 30.301 celdas (radio 100).
+  }, 30_000);
 
   test("6. Reinos con varios territorios: conservación íntegra de la propiedad, recursos, edificios, colas e historial", async () => {
     const t = convexTest(schema, modules);
@@ -856,12 +867,12 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
       return { k, owned, res, buildings, tech, explored };
     });
 
-    expect(afterState.k?.homeTerritoryId).toBe("0,34");
+    expect(afterState.k?.homeTerritoryId).toBe("0,68");
     expect(afterState.owned.map((c) => c.cellId)).toEqual(
-      expect.arrayContaining(["0,0", "1,0", "0,1", "-1,1", "-1,0", "0,34"])
+      expect.arrayContaining(["0,0", "1,0", "0,1", "-1,1", "-1,0", "0,68"])
     );
     expect(afterState.owned.filter((c) => c.isHome)).toHaveLength(1);
-    expect(afterState.owned.find((c) => c.isHome)?.cellId).toBe("0,34");
+    expect(afterState.owned.find((c) => c.isHome)?.cellId).toBe("0,68");
     expect(afterState.res?.gold).toBe(98765);
     expect(afterState.res?.wood).toBe(54321);
     expect(afterState.buildings).toHaveLength(buildingsBefore.length);
@@ -913,7 +924,7 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     });
     expect(appliedAfter.relocatedCount).toBe(1);
     const kMoved = await t.run((ctx) => ctx.db.get(kingdomId));
-    expect(kMoved?.homeTerritoryId).toBe("0,34");
+    expect(kMoved?.homeTerritoryId).toBe("0,68");
   });
 
   test("8. Reino con expedición activa: recolocación pendiente sin modificar datos ni expedición", async () => {
@@ -954,20 +965,20 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
   test("9. Celda de destino ocupada: operación rechazada sin cambios parciales", async () => {
     const t = convexTest(schema, modules);
     const { kingdomId: k1 } = await createKingdomAt(t, "redist-occ-1", "Roma 1", "romanos", 0, 0);
-    const { kingdomId: k2 } = await createKingdomAt(t, "redist-occ-2", "Vikingo Dueño", "vikingos", -34, 0);
+    const { kingdomId: k2 } = await createKingdomAt(t, "redist-occ-2", "Vikingo Dueño", "vikingos", -68, 0);
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
 
     await expect(
       t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
         expectedPlanFingerprint: audit.planFingerprint,
-        plannedRelocations: [{ kingdomId: k1, fromCellId: "0,0", toCellId: "-34,0" }],
+        plannedRelocations: [{ kingdomId: k1, fromCellId: "0,0", toCellId: "-68,0" }],
       })
     ).rejects.toThrow(/ocupada por otro reino/i);
 
     const k1After = await t.run((ctx) => ctx.db.get(k1));
     const k2After = await t.run((ctx) => ctx.db.get(k2));
     expect(k1After?.homeTerritoryId).toBe("0,0");
-    expect(k2After?.homeTerritoryId).toBe("-34,0");
+    expect(k2After?.homeTerritoryId).toBe("-68,0");
   });
 
   test("10. Límite de 100 territorios: nunca se supera (reino con 100 conserva 100; reino con >100 se bloquea)", async () => {
@@ -979,7 +990,7 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
       const world = generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED);
       let added = 0;
       for (const c of world) {
-        if (c.cellId === "0,0" || c.cellId === "0,34") continue;
+        if (c.cellId === "0,0" || c.cellId === "0,68") continue;
         await ctx.db.insert("territories", {
           cellId: c.cellId,
           q: c.q,
@@ -1008,7 +1019,7 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     );
     expect(ownedAfter).toHaveLength(100);
     expect(ownedAfter.filter((c) => c.isHome)).toHaveLength(1);
-    expect(ownedAfter.find((c) => c.isHome)?.cellId).toBe("0,34");
+    expect(ownedAfter.find((c) => c.isHome)?.cellId).toBe("0,68");
 
     // Un reino que ya supera 100 territorios se marca blocked_integrity
     const overCapAudit = auditExistingKingdomSpawns([
@@ -1033,16 +1044,16 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     const t = convexTest(schema, modules);
     const { kingdomId: k1 } = await createKingdomAt(t, "redist-rb-1", "Roma Válida", "romanos", 0, 0);
     const { kingdomId: k2 } = await createKingdomAt(t, "redist-rb-2", "Vikingo Fallido", "vikingos", 1, 0);
-    const { kingdomId: k3 } = await createKingdomAt(t, "redist-rb-3", "Inglés Ocupante", "ingleses", 34, 0);
+    const { kingdomId: k3 } = await createKingdomAt(t, "redist-rb-3", "Inglés Ocupante", "ingleses", 68, 0);
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
 
-    // k1 tiene destino válido (0,34), pero k2 intenta moverse a (34,0) ocupado por k3 -> toda la mutación falla y hace rollback
+    // k1 tiene destino válido (0,68), pero k2 intenta moverse a (68,0) ocupado por k3 -> toda la mutación falla y hace rollback
     await expect(
       t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
         expectedPlanFingerprint: audit.planFingerprint,
         plannedRelocations: [
-          { kingdomId: k1, fromCellId: "0,0", toCellId: "0,34" },
-          { kingdomId: k2, fromCellId: "1,0", toCellId: "34,0" },
+          { kingdomId: k1, fromCellId: "0,0", toCellId: "0,68" },
+          { kingdomId: k2, fromCellId: "1,0", toCellId: "68,0" },
         ],
       })
     ).rejects.toThrow(/ocupada por otro reino/i);
@@ -1052,11 +1063,11 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
       await ctx.db.get(k1),
       await ctx.db.get(k2),
       await ctx.db.get(k3),
-      await ctx.db.query("territories").withIndex("by_cell", (qb) => qb.eq("cellId", "0,34")).first(),
+      await ctx.db.query("territories").withIndex("by_cell", (qb) => qb.eq("cellId", "0,68")).first(),
     ]);
     expect(k1Doc?.homeTerritoryId).toBe("0,0");
     expect(k2Doc?.homeTerritoryId).toBe("1,0");
-    expect(k3Doc?.homeTerritoryId).toBe("34,0");
+    expect(k3Doc?.homeTerritoryId).toBe("68,0");
     expect(cell034?.ownerKingdomId).toBeUndefined();
   });
 
@@ -1100,7 +1111,7 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     expect(simulation.plannedRelocations).toBe(1);
 
     // Modificar datos en BD después de la simulación (p. ej. aparece otro reino o cambia una marcha)
-    await createKingdomAt(t, "redist-stale-2", "Nuevo Reino", "vikingos", -34, 0);
+    await createKingdomAt(t, "redist-stale-2", "Nuevo Reino", "vikingos", -68, 0);
 
     await expect(
       t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
@@ -1164,25 +1175,26 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     });
 
     for (let i = 0; i < coords.length; i++) {
-      // Dentro de radio 50
-      expect(hexDistance(coords[i], { q: 0, r: 0 })).toBeLessThanOrEqual(50);
+      // Dentro de radio 100
+      expect(hexDistance(coords[i], { q: 0, r: 0 })).toBeLessThanOrEqual(100);
       let nearestSame = Infinity;
       let sameCount = 0;
       for (let j = 0; j < coords.length; j++) {
         if (i === j) continue;
         const d = hexDistance(coords[i], coords[j]);
-        expect(d).toBeGreaterThanOrEqual(20);
+        expect(d).toBeGreaterThanOrEqual(40);
         if (coords[i].civ === coords[j].civ) {
           sameCount++;
           if (d < nearestSame) nearestSame = d;
         }
       }
       if (sameCount > 0) {
-        expect(nearestSame).toBeGreaterThanOrEqual(20);
-        expect(nearestSame).toBeLessThanOrEqual(30);
+        expect(nearestSame).toBeGreaterThanOrEqual(40);
+        expect(nearestSame).toBeLessThanOrEqual(60);
       }
     }
-  });
+    // Timeout amplio: redistribución completa sobre 30.301 celdas (radio 100).
+  }, 30_000);
 
   test("15. Autorización: un usuario no administrador ni anónimo puede auditar o ejecutar la recolocación; solo un admin autorizado", async () => {
     const prevAdmins = process.env.ADMIN_USER_IDS;
@@ -1284,7 +1296,7 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     await expect(
       t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
         expectedPlanFingerprint: "   ",
-        plannedRelocations: [{ kingdomId, fromCellId: "0,0", toCellId: "0,34" }],
+        plannedRelocations: [{ kingdomId, fromCellId: "0,0", toCellId: "0,68" }],
       })
     ).rejects.toThrow(/expectedPlanFingerprint/i);
 
@@ -1317,13 +1329,13 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
       const adminUser = t.withIdentity(identity("admin-qfix-3"));
 
       const audit = await adminUser.query(api.territories.auditKingdomSpawnDistribution, {});
-      expect(audit.entries[0].proposedHomeCellId).toBe("0,34");
+      expect(audit.entries[0].proposedHomeCellId).toBe("0,68");
 
-      // Celda libre "0,33" distinta a proposedHomeCellId ("0,34") debe ser rechazada incluso para admin
+      // Celda libre "0,67" distinta a proposedHomeCellId ("0,68") debe ser rechazada incluso para admin
       await expect(
         adminUser.mutation(api.territories.applyKingdomSpawnRelocation, {
           expectedPlanFingerprint: audit.planFingerprint,
-          plannedRelocations: [{ kingdomId, fromCellId: "0,0", toCellId: "0,33" }],
+          plannedRelocations: [{ kingdomId, fromCellId: "0,0", toCellId: "0,67" }],
         })
       ).rejects.toThrow(/no coincide con proposedHomeCellId/i);
 
@@ -1335,26 +1347,26 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     }
   });
 
-  test("4. Rechazo si el resultado tras el lote viola la separación mínima < 20", async () => {
+  test("4. Rechazo si el resultado tras el lote viola la separación mínima < 40", async () => {
     const t = convexTest(schema, modules);
     const { kingdomId: k1 } = await createKingdomWithHome(t, "qfix-4a", "Roma Movida", "romanos", 0, 0);
-    const { kingdomId: k2 } = await createKingdomWithHome(t, "qfix-4b", "Vikingo Cercano", "vikingos", 0, 25);
+    const { kingdomId: k2 } = await createKingdomWithHome(t, "qfix-4b", "Vikingo Cercano", "vikingos", 0, 59);
 
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
     const e1 = audit.entries.find((e) => e.kingdomId === String(k1))!;
-    expect(e1.proposedHomeCellId).toBe("0,34");
+    expect(e1.proposedHomeCellId).toBe("0,68");
 
-    // Ejecutar solo k1 deja a k1 en (0,34) y k2 aún en (0,25): distancia 9 < 20 -> debe rechazarse
+    // Ejecutar solo k1 deja a k1 en (0,68) y k2 aún en (0,59): distancia 9 < 40 -> debe rechazarse
     await expect(
       t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
         expectedPlanFingerprint: audit.planFingerprint,
-        plannedRelocations: [{ kingdomId: k1, fromCellId: "0,0", toCellId: "0,34" }],
+        plannedRelocations: [{ kingdomId: k1, fromCellId: "0,0", toCellId: "0,68" }],
       })
     ).rejects.toThrow(/Separación mínima incumplida tras el lote/i);
 
     const [k1After, k2After] = await t.run(async (ctx) => [await ctx.db.get(k1), await ctx.db.get(k2)]);
     expect(k1After?.homeTerritoryId).toBe("0,0");
-    expect(k2After?.homeTerritoryId).toBe("0,25");
+    expect(k2After?.homeTerritoryId).toBe("0,59");
   });
 
   test("5. Rechazo si existe conflicto entre dos movimientos del mismo lote", async () => {
@@ -1390,13 +1402,13 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
 
   test("6. Reino con 2..99 territorios reserva su antigua capital en el optimizador y la conserva tras recolocar", async () => {
     const t = convexTest(schema, modules);
-    // k1 (vikingos) ocupa el ancla romana (0,34) y tiene además otro territorio (1,33) -> total 2 territorios
-    const { kingdomId: k1 } = await createKingdomWithHome(t, "qfix-6a", "Vikingo 2 Terr", "vikingos", 0, 34);
+    // k1 (vikingos) ocupa el ancla romana (0,68) y tiene además otro territorio (1,67) -> total 2 territorios
+    const { kingdomId: k1 } = await createKingdomWithHome(t, "qfix-6a", "Vikingo 2 Terr", "vikingos", 0, 68);
     const { kingdomId: k2 } = await createKingdomWithHome(t, "qfix-6b", "Roma Buscando", "romanos", 0, 0);
 
     await t.run(async (ctx) => {
       await ctx.db.insert("territories", {
-        cellId: "1,33",
+        cellId: "1,67",
         q: 1,
         r: 33,
         terrain: "llanura",
@@ -1411,8 +1423,8 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     const e2 = audit.entries.find((e) => e.kingdomId === String(k2))!;
     expect(e1.status).toBe("planned");
     expect(e2.status).toBe("planned");
-    // Al tener 2 territorios, k1 conserva "0,34" como territorio propio normal -> k2 NO puede recibir "0,34"
-    expect(e2.proposedHomeCellId).not.toBe("0,34");
+    // Al tener 2 territorios, k1 conserva "0,68" como territorio propio normal -> k2 NO puede recibir "0,68"
+    expect(e2.proposedHomeCellId).not.toBe("0,68");
 
     const applied = await t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
       expectedPlanFingerprint: audit.planFingerprint,
@@ -1420,25 +1432,25 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     expect(applied.relocatedCount).toBe(2);
 
     const [oldCapDoc, k1Owned, k2Doc] = await t.run(async (ctx) => [
-      await ctx.db.query("territories").withIndex("by_cell", (qb) => qb.eq("cellId", "0,34")).first(),
+      await ctx.db.query("territories").withIndex("by_cell", (qb) => qb.eq("cellId", "0,68")).first(),
       await ctx.db.query("territories").withIndex("by_owner", (qb) => qb.eq("ownerKingdomId", k1)).collect(),
       await ctx.db.get(k2),
     ]);
     expect(oldCapDoc?.ownerKingdomId).toBe(k1);
     expect(oldCapDoc?.isHome).toBe(false);
     expect(k1Owned).toHaveLength(3);
-    expect(k2Doc?.homeTerritoryId).not.toBe("0,34");
+    expect(k2Doc?.homeTerritoryId).not.toBe("0,68");
   });
 
   test("7. Reino con 100 territorios libera su antigua capital al sustituirla, conservando los otros 99", async () => {
     const t = convexTest(schema, modules);
-    // k100 (vikingos) tiene 100 territorios con capital en "0,34" (ancla de romanos) y se recoloca hacia (-34,0)
-    const { kingdomId: k100 } = await createKingdomWithHome(t, "qfix-7", "Vikingo 100", "vikingos", 0, 34);
+    // k100 (vikingos) tiene 100 territorios con capital en "0,68" (ancla de romanos) y se recoloca hacia (-68,0)
+    const { kingdomId: k100 } = await createKingdomWithHome(t, "qfix-7", "Vikingo 100", "vikingos", 0, 68);
     await t.run(async (ctx) => {
       const world = generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED);
       let added = 0;
       for (const c of world) {
-        if (c.cellId === "0,34" || c.cellId === "-34,0" || hexDistance(c, { q: -34, r: 0 }) <= 3) continue;
+        if (c.cellId === "0,68" || c.cellId === "-68,0" || hexDistance(c, { q: -68, r: 0 }) <= 3) continue;
         await ctx.db.insert("territories", {
           cellId: c.cellId,
           q: c.q,
@@ -1454,7 +1466,7 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     });
 
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
-    expect(audit.entries[0].proposedHomeCellId).toBe("-34,0");
+    expect(audit.entries[0].proposedHomeCellId).toBe("-68,0");
 
     const applied = await t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
       expectedPlanFingerprint: audit.planFingerprint,
@@ -1464,32 +1476,32 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     expect(applied.outcomes[0].finalOwnedTerritoriesCount).toBe(100);
 
     const [oldCapDoc, ownedAfter] = await t.run(async (ctx) => [
-      await ctx.db.query("territories").withIndex("by_cell", (qb) => qb.eq("cellId", "0,34")).first(),
+      await ctx.db.query("territories").withIndex("by_cell", (qb) => qb.eq("cellId", "0,68")).first(),
       await ctx.db.query("territories").withIndex("by_owner", (qb) => qb.eq("ownerKingdomId", k100)).collect(),
     ]);
     expect(oldCapDoc?.ownerKingdomId).toBeUndefined();
     expect(oldCapDoc?.isHome).toBe(false);
     expect(ownedAfter).toHaveLength(100);
-    expect(ownedAfter.find((c) => c.isHome)?.cellId).toBe("-34,0");
+    expect(ownedAfter.find((c) => c.isHome)?.cellId).toBe("-68,0");
   });
 
   test("8. Reino con 1 territorio libera limpiamente su antigua capital y permite orden seguro multi-reino", async () => {
     const t = convexTest(schema, modules);
-    // k1 (vikingos, 1 territorio en "0,34") libera "0,34" al irse a "-34,0"; k2 (romanos, 1 territorio en "0,0") puede reutilizar "0,34"
-    const { kingdomId: k1 } = await createKingdomWithHome(t, "qfix-8a", "Vikingo Uno", "vikingos", 0, 34);
+    // k1 (vikingos, 1 territorio en "0,68") libera "0,68" al irse a "-68,0"; k2 (romanos, 1 territorio en "0,0") puede reutilizar "0,68"
+    const { kingdomId: k1 } = await createKingdomWithHome(t, "qfix-8a", "Vikingo Uno", "vikingos", 0, 68);
     const { kingdomId: k2 } = await createKingdomWithHome(t, "qfix-8b", "Roma Dos", "romanos", 0, 0);
 
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
     const e1 = audit.entries.find((e) => e.kingdomId === String(k1))!;
     const e2 = audit.entries.find((e) => e.kingdomId === String(k2))!;
-    expect(e1.proposedHomeCellId).toBe("-34,0");
+    expect(e1.proposedHomeCellId).toBe("-68,0");
 
-    // Ejecutar explícitamente poniendo k2 primero y k1 después si k2 reutiliza "0,34" (orden topológico seguro)
+    // Ejecutar explícitamente poniendo k2 primero y k1 después si k2 reutiliza "0,68" (orden topológico seguro)
     const applied = await t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
       expectedPlanFingerprint: audit.planFingerprint,
       plannedRelocations: [
         { kingdomId: k2, fromCellId: "0,0", toCellId: e2.proposedHomeCellId! },
-        { kingdomId: k1, fromCellId: "0,34", toCellId: e1.proposedHomeCellId! },
+        { kingdomId: k1, fromCellId: "0,68", toCellId: e1.proposedHomeCellId! },
       ],
     });
     expect(applied.relocatedCount).toBe(2);
@@ -1502,7 +1514,7 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     expect(cell00?.ownerKingdomId).toBeUndefined();
     expect(cell00?.isHome).toBe(false);
     expect(k1Owned).toHaveLength(1);
-    expect(k1Owned[0].cellId).toBe("-34,0");
+    expect(k1Owned[0].cellId).toBe("-68,0");
     expect(k2Owned).toHaveLength(1);
     expect(k2Owned[0].cellId).toBe(e2.proposedHomeCellId);
   });
@@ -1583,7 +1595,7 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
   test("11. Invalidación de huella si cambia una expedición activa o un desafío activo (sin cambiar conteo)", async () => {
     const t = convexTest(schema, modules);
     const { kingdomId: k1 } = await createKingdomWithHome(t, "qfix-11a", "Roma Exp", "romanos", 0, 0);
-    const { kingdomId: k2 } = await createKingdomWithHome(t, "qfix-11b", "Vikingo Rival", "vikingos", -34, 0);
+    const { kingdomId: k2 } = await createKingdomWithHome(t, "qfix-11b", "Vikingo Rival", "vikingos", -68, 0);
 
     const expId = await t.run((ctx) =>
       ctx.db.insert("explorationQueue", {
@@ -1636,8 +1648,8 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
   test("12. Preservación íntegra de territorios, recursos, edificios, colas, ejército, investigaciones e historiales tras recolocación válida", async () => {
     const t = convexTest(schema, modules);
     const { kingdomId } = await createKingdomWithHome(t, "qfix-12", "Roma Completa", "romanos", 0, 0);
-    // Segundo reino ya correctamente ubicado en (-34,0) para referencias cruzadas históricas (Battle, challenges, espionaje)
-    const { kingdomId: rivalKingdomId } = await createKingdomWithHome(t, "qfix-12-rival", "Vikingo Histórico", "vikingos", -34, 0);
+    // Segundo reino ya correctamente ubicado en (-68,0) para referencias cruzadas históricas (Battle, challenges, espionaje)
+    const { kingdomId: rivalKingdomId } = await createKingdomWithHome(t, "qfix-12-rival", "Vikingo Histórico", "vikingos", -68, 0);
 
     await t.run(async (ctx) => {
       for (const [q, r] of [[1, 0], [0, 1], [-1, 0]] as const) {
@@ -1904,14 +1916,14 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
 
     const after = await captureFullSnapshot();
 
-    // Documento del reino: solo cambia homeTerritoryId ("0,0" -> "0,34")
-    expect(after.kDoc).toEqual({ ...before.kDoc!, homeTerritoryId: "0,34" });
+    // Documento del reino: solo cambia homeTerritoryId ("0,0" -> "0,68")
+    expect(after.kDoc).toEqual({ ...before.kDoc!, homeTerritoryId: "0,68" });
 
     // Territorios: los 4 previos mantienen id, cellId, q, r, terrain, ownerKingdomId y claimedAt;
-    // "0,0" pasa de isHome: true a isHome: false y se incorpora "0,34" con isHome: true.
+    // "0,0" pasa de isHome: true a isHome: false y se incorpora "0,68" con isHome: true.
     expect(after.owned).toHaveLength(5);
-    expect(after.owned.map((c) => c.cellId)).toEqual(expect.arrayContaining(["0,0", "1,0", "0,1", "-1,0", "0,34"]));
-    expect(after.owned.filter((c) => c.isHome).map((c) => c.cellId)).toEqual(["0,34"]);
+    expect(after.owned.map((c) => c.cellId)).toEqual(expect.arrayContaining(["0,0", "1,0", "0,1", "-1,0", "0,68"]));
+    expect(after.owned.filter((c) => c.isHome).map((c) => c.cellId)).toEqual(["0,68"]);
     for (const prevTerr of before.owned) {
       const currTerr = after.owned.find((c) => c._id === prevTerr._id)!;
       expect(currTerr).toBeDefined();
@@ -1951,8 +1963,8 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
   test("13. Rollback atómico íntegro ante un fallo de validación en lote mixto", async () => {
     const t = convexTest(schema, modules);
     const { kingdomId: k1 } = await createKingdomWithHome(t, "qfix-13a", "Roma Válida", "romanos", 0, 0);
-    // k2 ya está correctamente situado en su ancla (-34,0), por lo que intentar recolocarlo debe abortar todo
-    const { kingdomId: k2 } = await createKingdomWithHome(t, "qfix-13b", "Vikingo Fijo", "vikingos", -34, 0);
+    // k2 ya está correctamente situado en su ancla (-68,0), por lo que intentar recolocarlo debe abortar todo
+    const { kingdomId: k2 } = await createKingdomWithHome(t, "qfix-13b", "Vikingo Fijo", "vikingos", -68, 0);
 
     const audit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
     const e1 = audit.entries.find((e) => e.kingdomId === String(k1))!;
@@ -1965,7 +1977,7 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
         expectedPlanFingerprint: audit.planFingerprint,
         plannedRelocations: [
           { kingdomId: k1, fromCellId: "0,0", toCellId: e1.proposedHomeCellId! },
-          { kingdomId: k2, fromCellId: "-34,0", toCellId: "-34,1" },
+          { kingdomId: k2, fromCellId: "-68,0", toCellId: "-68,1" },
         ],
       })
     ).rejects.toThrow();
@@ -1973,10 +1985,10 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     const [k1After, k2After, cell034] = await t.run(async (ctx) => [
       await ctx.db.get(k1),
       await ctx.db.get(k2),
-      await ctx.db.query("territories").withIndex("by_cell", (qb) => qb.eq("cellId", "0,34")).first(),
+      await ctx.db.query("territories").withIndex("by_cell", (qb) => qb.eq("cellId", "0,68")).first(),
     ]);
     expect(k1After?.homeTerritoryId).toBe("0,0");
-    expect(k2After?.homeTerritoryId).toBe("-34,0");
+    expect(k2After?.homeTerritoryId).toBe("-68,0");
     expect(cell034?.ownerKingdomId).toBeUndefined();
   });
 });
@@ -2134,7 +2146,7 @@ describe("Invalidación temporal de huella determinista — pruebas obligatorias
   test("Marcha entrante hacia la capital: cambiar completesAt invalida el plan anterior", async () => {
     const t = convexTest(schema, modules);
     const { kingdomId } = await createKingdomAtHome(t, "tmp-m-inc", "Roma Defensora", "romanos", 0, 0);
-    const { kingdomId: attackerId } = await createKingdomAtHome(t, "tmp-m-atk", "Vikingo Atacante", "vikingos", -34, 0);
+    const { kingdomId: attackerId } = await createKingdomAtHome(t, "tmp-m-atk", "Vikingo Atacante", "vikingos", -68, 0);
 
     const marchId = await t.run((ctx) =>
       ctx.db.insert("armyMarches", {
@@ -2207,7 +2219,7 @@ describe("Invalidación temporal de huella determinista — pruebas obligatorias
   test("Desafío activo: cambiar expiresAt invalida el plan anterior", async () => {
     const t = convexTest(schema, modules);
     const { kingdomId } = await createKingdomAtHome(t, "tmp-c-exp", "Roma Ch Exp", "romanos", 0, 0);
-    const { kingdomId: kRival } = await createKingdomAtHome(t, "tmp-c-exp-r", "Vikingo Rival", "vikingos", -34, 0);
+    const { kingdomId: kRival } = await createKingdomAtHome(t, "tmp-c-exp-r", "Vikingo Rival", "vikingos", -68, 0);
 
     const challengeId = await t.run((ctx) =>
       ctx.db.insert("challenges", {
@@ -2228,7 +2240,7 @@ describe("Invalidación temporal de huella determinista — pruebas obligatorias
   test("Desafío activo: cambiar scheduledAt o freezeAt invalida el plan anterior", async () => {
     const t = convexTest(schema, modules);
     const { kingdomId } = await createKingdomAtHome(t, "tmp-c-sch", "Roma Ch Sch", "romanos", 0, 0);
-    const { kingdomId: kRival } = await createKingdomAtHome(t, "tmp-c-sch-r", "Vikingo Rival 2", "vikingos", -34, 0);
+    const { kingdomId: kRival } = await createKingdomAtHome(t, "tmp-c-sch-r", "Vikingo Rival 2", "vikingos", -68, 0);
 
     const challengeId = await t.run((ctx) =>
       ctx.db.insert("challenges", {

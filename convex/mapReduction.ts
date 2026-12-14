@@ -22,7 +22,7 @@ export interface MapReductionResult {
 }
 
 /**
- * Implementación única y canónica de la reducción del mapa según MAP.RADIUS (radio 50, 7.651 celdas).
+ * Implementación única y canónica de la reducción del mapa según MAP.RADIUS (radio 100, 30.301 celdas).
  * - `dryRun` por defecto `true`: simula sin realizar escrituras persistentes.
  * - Protege estrictamente las capitales (`isHome === true`), que nunca se eliminan.
  * - Solo cancela y devuelve unidades de marchas exteriores activas (`status === "marchando"`) sin devolución previa (`!unitsRefundedAt`).

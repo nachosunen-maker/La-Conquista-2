@@ -1252,7 +1252,7 @@ export const EXPANSION = {
   /** Ciudades máximas por jugador (capital incluida). */
   MAX_CITIES: 10,
   /** Separación mínima (hexágonos) entre una ciudad nueva y cualquier ciudad existente. */
-  MIN_CITY_SEPARATION_HEX: 12,
+  MIN_CITY_SEPARATION_HEX: 15,
   /** Coste de la primera caravana de fundación (140.000 recursos, reparto aprobado). */
   CARAVAN_BASE_COSTS: { gold: 40_000, wood: 30_000, stone: 30_000, iron: 15_000, food: 25_000 },
   /** Crecimiento del coste de la caravana por ciudad adicional. */
@@ -1346,12 +1346,15 @@ export const TERRAINS: Readonly<Record<TerrainType, TerrainBalance>> = {
 };
 
 export const MAP = {
-  /** [MAESTRA / COMPLEMENTO D-23] Mapa hexagonal axial de radio 50 alrededor del centro: exactamente 7.651 celdas (N = 1 + 3r(r+1)). */
-  RADIUS: 50,
-  MAX_CELLS: 7_651,
-  /** [HISTÓRICO] Radio original y celdas antes de la ampliación. */
+  /** [2026-12-14] Mapa hexagonal axial de radio 100 alrededor del centro: exactamente 30.301 celdas (N = 1 + 3r(r+1)). Ampliado desde radio 50 para dar hueco a las 10 ciudades por jugador. */
+  RADIUS: 100,
+  MAX_CELLS: 30_301,
+  /** [HISTÓRICO] Radio original y celdas antes de la primera ampliación. */
   HISTORICAL_RADIUS: 10,
   HISTORICAL_CELLS: 331,
+  /** [HISTÓRICO] Radio y celdas vigentes hasta la ampliación de 2026-12-14; su anillo de costa (distancia 50) se preserva en terrainForCell. */
+  PREVIOUS_RADIUS: 50,
+  PREVIOUS_CELLS: 7_651,
   /** [COMPLEMENTO §5] Tiempo base de marcha por hexágono en segundos reales. */
   MARCH_SECONDS_PER_HEX: 1_800,
   /** [DERIVADO] Semilla de mundo reproducible para asignar terrenos (D-25). */
@@ -1362,27 +1365,28 @@ export const TERRITORIES = {
   /** Límite estricto de territorios poseídos por reino (incluye la capital). */
   MAX_PER_KINGDOM: 100,
   /** Separación objetivo entre reinos al fundar (hexágonos). */
-  SPAWN_SEPARATION_MIN: 20,
-  SPAWN_SEPARATION_MAX: 30,
+  SPAWN_SEPARATION_MIN: 40,
+  SPAWN_SEPARATION_MAX: 60,
 } as const;
 
 /**
- * Zonas geográficas canónicas de aparición para las 12 civilizaciones en el disco de radio 50.
- * Todas las anclas quedan a distancia <= 42 del origen para dejar margen de agrupación sin salirse del mapa.
+ * Zonas geográficas canónicas de aparición para las 12 civilizaciones en el disco de radio 100
+ * (anclas escaladas x2 el 2026-12-14 desde el disco de radio 50, misma geometría relativa).
+ * Todas las anclas quedan a distancia <= 84 del origen para dejar margen de agrupación sin salirse del mapa.
  */
 export const CIVILIZATION_ZONES: Readonly<Record<string, { q: number; r: number; label: string }>> = {
-  ingleses: { q: 34, r: 0, label: "Islas Occidentales" },
-  romanos: { q: 0, r: 34, label: "Lacio Meridional" },
-  griegos: { q: -34, r: 34, label: "Archipiélago Egeo" },
-  vikingos: { q: -34, r: 0, label: "Fiordos del Norte" },
-  bizantinos: { q: 0, r: -34, label: "Estrecho Oriental" },
-  arabes: { q: 34, r: -34, label: "Desierto del Levante" },
-  mongoles: { q: 21, r: 21, label: "Estepa Alta" },
-  chinos: { q: -21, r: 42, label: "Valles del Río Amarillo" },
-  japoneses: { q: -42, r: 21, label: "Archipiélago del Sol Naciente" },
-  navajos: { q: -21, r: -21, label: "Cañones del Poniente" },
-  aztecas: { q: 21, r: -42, label: "Altiplano del Anáhuac" },
-  masais: { q: 42, r: -21, label: "Sabana del Rift" },
+  ingleses: { q: 68, r: 0, label: "Islas Occidentales" },
+  romanos: { q: 0, r: 68, label: "Lacio Meridional" },
+  griegos: { q: -68, r: 68, label: "Archipiélago Egeo" },
+  vikingos: { q: -68, r: 0, label: "Fiordos del Norte" },
+  bizantinos: { q: 0, r: -68, label: "Estrecho Oriental" },
+  arabes: { q: 68, r: -68, label: "Desierto del Levante" },
+  mongoles: { q: 42, r: 42, label: "Estepa Alta" },
+  chinos: { q: -42, r: 84, label: "Valles del Río Amarillo" },
+  japoneses: { q: -84, r: 42, label: "Archipiélago del Sol Naciente" },
+  navajos: { q: -42, r: -42, label: "Cañones del Poniente" },
+  aztecas: { q: 42, r: -84, label: "Altiplano del Anáhuac" },
+  masais: { q: 84, r: -42, label: "Sabana del Rift" },
 };
 
 export const OUTAGE_COMPENSATION = {

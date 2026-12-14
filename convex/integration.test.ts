@@ -1055,7 +1055,7 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
 
     // 2. Un usuario sí puede consultar su propia niebla de guerra
     const ownMap = await userA.asUser.query(api.territories.getWorldMap, { kingdomId: userA.kingdomId });
-    expect(ownMap.cells.length).toBe(7651);
+    expect(ownMap.cells.length).toBe(30301);
     expect(ownMap.exploredCount).toBe(7);
   });
 
@@ -1081,9 +1081,9 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
     // 2. Consulta anónima (sin sesión ni autenticación)
     const demoMap = await t.query(api.territories.getWorldMap, { kingdomId: demoKingdomId });
     expect(demoMap).toBeDefined();
-    expect(demoMap.radius).toBe(50);
-    expect(demoMap.totalCells).toBe(7651);
-    expect(demoMap.cells).toHaveLength(7651);
+    expect(demoMap.radius).toBe(100);
+    expect(demoMap.totalCells).toBe(30301);
+    expect(demoMap.cells).toHaveLength(30301);
     expect(demoMap.exploredCount).toBe(7); // Capital y sus 6 vecinos iniciales
     const expectedDemoHome = `${CIVILIZATION_ZONES.ingleses.q},${CIVILIZATION_ZONES.ingleses.r}`;
     expect(demoMap.homeTerritoryId).toBe(expectedDemoHome);
@@ -1117,8 +1117,8 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
     expect(publicMap.activeExpeditions).toHaveLength(0);
     expect(publicMap.pendingClaims).toBe(0);
     expect(publicMap.homeTerritoryId).toBeNull();
-    expect(publicMap.totalCells).toBe(7651);
-    expect(publicMap.cells).toHaveLength(7651);
+    expect(publicMap.totalCells).toBe(30301);
+    expect(publicMap.cells).toHaveLength(30301);
 
     // Comprobar exhaustivamente cada una de las 331 celdas devueltas
     for (const cell of publicMap.cells) {
@@ -1534,8 +1534,8 @@ describe("Bloque 2: Mapa compacto y zonas geográficas de aparición", () => {
     const userB = await foundKingdom(t, "user-compact-b", "Reino Compacto B");
 
     const compactA = await userA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: userA.kingdomId });
-    expect(compactA.radius).toBe(50);
-    expect(compactA.totalCells).toBe(7651);
+    expect(compactA.radius).toBe(100);
+    expect(compactA.totalCells).toBe(30301);
     expect(compactA.exploredCount).toBe(7);
     expect(compactA.visibleCells.length).toBeGreaterThanOrEqual(7);
     expect(compactA.visibleCells.length).toBeLessThan(100);
@@ -1545,14 +1545,14 @@ describe("Bloque 2: Mapa compacto y zonas geográficas de aparición", () => {
     ).rejects.toThrow(/No autorizado/);
 
     const neutralCompact = await t.query(api.territories.getWorldMapCompact, {});
-    expect(neutralCompact.totalCells).toBe(7651);
+    expect(neutralCompact.totalCells).toBe(30301);
     expect(neutralCompact.pendingClaims).toBe(0);
     expect(neutralCompact.activeExpeditions).toHaveLength(0);
     expect(neutralCompact.visibleCells).toHaveLength(0);
     expect(neutralCompact.kingdomLegend).toHaveLength(0);
   });
 
-  test("los reinos posteriores aparecen agrupados por civilización manteniendo separación [20, 30] hex", async () => {
+  test("los reinos posteriores aparecen agrupados por civilización manteniendo separación [40, 60] hex", async () => {
     const t = createTestBackend();
     const first = await t.withIdentity(identity("user-zone-1")).mutation(api.economy.getOrInitializeKingdom, {
       name: "Centro Inicial",
@@ -1577,8 +1577,8 @@ describe("Bloque 2: Mapa compacto y zonas geográficas de aparición", () => {
     const c2 = t2.territories.find((c) => c.isHome)!;
     const c3 = t3.territories.find((c) => c.isHome)!;
     const dist12 = hexDistance({ q: c1.q, r: c1.r }, { q: c2.q, r: c2.r });
-    expect(dist12).toBeGreaterThanOrEqual(20);
-    expect(dist12).toBeLessThanOrEqual(30);
+    expect(dist12).toBeGreaterThanOrEqual(40);
+    expect(dist12).toBeLessThanOrEqual(60);
     expect(hexDistance(c3, CIVILIZATION_ZONES.vikingos)).toBeLessThan(hexDistance(c3, CIVILIZATION_ZONES.romanos));
   });
 });

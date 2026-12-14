@@ -260,7 +260,7 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   const worldSeed = world?.worldSeed ?? MAP.WORLD_SEED;
   const effectiveHomeId = world?.homeTerritoryId ?? homeTerritoryId;
 
-  // Índice estático del disco completo (7.651 hexágonos): se construye UNA vez por sesión
+  // Índice estático del disco completo (30.301 hexágonos): se construye UNA vez por sesión
   const staticWorld = useMemo(
     () => getCachedStaticWorld(radius, worldSeed, BASE_HEX_SIZE),
     [radius, worldSeed]
@@ -299,7 +299,7 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
     [ownedCoords, visibleById, radius]
   );
 
-  // Datos de la celda seleccionada (combinando overlay dinámico + fallback de niebla sin duplicar 7.651 objetos)
+  // Datos de la celda seleccionada (combinando overlay dinámico + fallback de niebla sin duplicar 30.301 objetos)
   const selectedCell = useMemo<RenderableMapCell | null>(() => {
     if (!selectedCellId) return null;
     const dynamic = visibleById.get(selectedCellId);
