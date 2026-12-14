@@ -443,14 +443,14 @@ describe("Liquidación económica (Bloque D)", () => {
     const fullCheck = await asUser.query(api.kingdoms.getKingdomFull, { userId: "user-storage" });
     expect(fullCheck?.resources.stone).toBe(10_000);
 
-    // 3. Ampliación del Mercado eleva la capacidad efectiva: 10.000 + 2.000 * 1 = 12.000
+    // 3. Ampliación del Mercado eleva la capacidad efectiva: 10.000 + 3.500 * 1 = 13.500 [P0 2026-12-14]
     await setBuildingLevel(t, kingdomId, "mercado", 1);
     vi.setSystemTime(T0 + 2 * DAY);
     const settledExpanded = await asUser.mutation(api.economy.settleKingdomEconomy, { kingdomId });
 
-    // Ahora la piedra puede crecer por encima de 10.000 hacia 12.000
+    // Ahora la piedra puede crecer por encima de 10.000 hacia 13.500
     expect(settledExpanded.resources.stone).toBeGreaterThan(10_000);
-    expect(settledExpanded.resources.stone).toBeLessThanOrEqual(12_000);
+    expect(settledExpanded.resources.stone).toBeLessThanOrEqual(13_500);
   });
 
   test("inanición prolongada en base de datos: transiciones de fase, bajas civiles, deserción militar e idempotencia (D-48)", async () => {

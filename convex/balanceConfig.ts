@@ -118,8 +118,13 @@ export const WELLBEING = {
   INITIAL_MORALE: 70,
   /** Límite de variación de felicidad por actualización diaria. */
   MAX_HAPPINESS_DELTA_PER_DAY: 5,
-  /** Contribuciones diarias a la felicidad por régimen alimentario (propuesta coherente con P17). */
-  FOOD_TIER_HAPPINESS: { minima: -2, normal: 0, abundante: 1, excelente: 2 } as const,
+  /**
+   * Contribuciones diarias a la felicidad por régimen alimentario (propuesta coherente con P17).
+   * [REBALANCEO P0 2026-12-14] Mínima pasa de −2 a −4/día: ahorrar el 25 % de comida
+   * de forma permanente debe hundir la felicidad (y con ella la moral) en ~18 días,
+   * no ser gratis. El factor de consumo de P17 (0,75) no se toca.
+   */
+  FOOD_TIER_HAPPINESS: { minima: -4, normal: 0, abundante: 1, excelente: 2 } as const,
   /** Penalización diaria cuando la población supera la capacidad residencial (P16). */
   OVERCROWDING_PENALTY: -2,
   /** Bonificación diaria por edificio de religión o entretenimiento completado (P13). */
@@ -127,19 +132,43 @@ export const WELLBEING = {
   ENTERTAINMENT_BONUS_WITH_CIRCUS: 1,
 } as const;
 
-/** [COMPLEMENTO D-49] Tramos impositivos (P27: 0 %–100 %). */
+/**
+ * [COMPLEMENTO D-49] Tramos impositivos (P27: 0 %–100 %).
+ *
+ * [REBALANCEO P0 2026-12-14] Cierre del agujero «impuesto al 100 % dominante»:
+ * antes la penalización de productividad se topaba en −15 % al llegar al 60 %,
+ * así que confiscar el 100 % de la producción no monetaria rendía ~7,5× más oro
+ * que un impuesto del 10 % casi sin coste. Ahora la penalización crece linealmente
+ * desde el 30 % hasta el 100 % de impuesto, donde la producción cae al 5 %.
+ * Oro fiscal por unidad de base imponible sin penalizar (tasa × productividad):
+ *   10 % → 0,100 · 20 % → 0,200 · 30 % → 0,300 · 50 % → 0,364 ·
+ *   60 % → 0,354 · 80 % → 0,257 · 100 % → 0,050.
+ * El 100 % ya no domina ni al 20 %; un impuesto moderado (10–30 %) conserva
+ * intacta la producción y es el óptimo en valor total (producción + oro fiscal).
+ * La felicidad también sigue cayendo hasta el 100 % (−0,15/punto sobre el 10 %,
+ * −13,5/día al 100 %, limitado por MAX_HAPPINESS_DELTA_PER_DAY), y esa caída
+ * arrastra la moral militar vía MORALE.HAPPINESS_COEFFICIENT.
+ */
 export const TAXES = {
   MIN_RATE: 0,
   MAX_RATE: 1,
   INITIAL_RATE: 0.1,
   LOW_BAND_MAX: 0.10,
-  /** 11–30 %: −0,1 felicidad por punto porcentual sobre 10, por día. */
+  /** 11–100 %: −0,15 felicidad por punto porcentual sobre 10, por día (antes −0,1). */
   MID_BAND_MAX: 0.30,
-  MID_BAND_HAPPINESS_PER_POINT: 0.1,
-  /** 31–60 %: penalización de productividad adicional de hasta −15 % (lineal en el tramo). */
-  HIGH_BAND_MAX: 0.60,
-  HIGH_BAND_MAX_PRODUCTIVITY_PENALTY: 0.15,
-  /** 61–100 %: penalización adicional de moral militar (puntos por día, lineal hasta el máximo). */
+  MID_BAND_HAPPINESS_PER_POINT: 0.15,
+  /**
+   * 31–100 %: penalización de productividad lineal hasta −95 % al 100 % de impuesto
+   * (antes: hasta −15 % y topada desde el 60 %). HIGH_BAND_MAX es el fin de la rampa.
+   */
+  HIGH_BAND_MAX: 1.00,
+  HIGH_BAND_MAX_PRODUCTIVITY_PENALTY: 0.95,
+  /**
+   * Penalización adicional de moral por encima de HIGH_BAND_MAX. Con la rampa de
+   * productividad extendida hasta el 100 % esta banda queda sin recorrido y la
+   * moral se resiente vía felicidad; se conserva la constante por compatibilidad
+   * con taxMoralePenalty (economyExtended.ts).
+   */
   EXTREME_BAND_MAX_MORALE_PENALTY: 10,
 } as const;
 
@@ -532,10 +561,28 @@ export const SEASONS = {
   WINTER_MARCH_MULTIPLIER: 1.25,
 } as const;
 
-/** [DECISIÓN 17-10-2026, M-06 opción A] Tope de almacén por recurso. */
+/**
+ * [DECISIÓN 17-10-2026, M-06 opción A] Tope de almacén por recurso:
+ * capacidad = (BASE_CAPACITY + CAPACITY_PER_MARKET_LEVEL × nivel de Mercado)
+ * × multiplicador de tecnologías (tope +100 %, TECH_EFFECT_CAPS.storageCapacity)
+ * × pasiva de civilización (vikingos ×1,10).
+ *
+ * [REBALANCEO P0 2026-12-14] CAPACITY_PER_MARKET_LEVEL 2.000 → 3.500.
+ * Antes, la capacidad máxima teórica (Mercado 200 + todas las tecnologías de
+ * almacén) era 902.000 para vikingos y 813.850 para el resto, por debajo del
+ * coste máximo del catálogo (oro de Nuevos Horizontes IX: 1.073.700; caravana
+ * de la 10.ª ciudad: 1.025.200 oro / 768.900 madera y piedra): inalcanzable.
+ * Ahora: base Mercado 200 = 10.000 + 3.500×200 = 710.000; ×1,985 (suma de
+ * tecnologías sin la vikinga) = 1.409.350 para cualquier civilización y
+ * ×2,00×1,10 = 1.562.000 para vikingos. El coste máximo (1.073.700 de oro)
+ * queda al 76 % de la capacidad máxima de la civilización peor servida
+ * (69 % en vikingos): pagable con margen, sin recortar ningún coste endgame.
+ * De paso, la primera caravana (40.000 de oro) exige Mercado 9 sin tecnologías
+ * de almacén en vez de Mercado 15.
+ */
 export const STORAGE = {
   BASE_CAPACITY: 10_000,
-  CAPACITY_PER_MARKET_LEVEL: 2_000,
+  CAPACITY_PER_MARKET_LEVEL: 3_500,
 } as const;
 
 /**
@@ -971,7 +1018,13 @@ export const TECH_EFFECT_CAPS = {
   researchDuration: 0.40,
   constructionCost: 0.25,
   housingCapacity: 0.30,
-  taxTolerance: 0.50,
+  /**
+   * [REBALANCEO P0 2026-12-14] 0,50 → 0,20: con la nueva rampa de productividad,
+   * una tolerancia del 50 % devolvería el dominio del impuesto al 100 %
+   * (producción 52,5 % y oro fiscal 0,525 por unidad de base, sobre el 0,300
+   * del 30 %). Con 0,20, al 100 % quedan producción 24 % y oro 0,240 < 0,300.
+   */
+  taxTolerance: 0.20,
   moraleBase: 15,
   unitEfficiency: 0.30,
   mercenaryCost: 0.30,
@@ -1031,7 +1084,7 @@ export const BASE_TECHNOLOGIES: readonly TechnologyBalance[] = [
   { id: "happiness_1", name: "Fiestas y ferias comunales", branch: "civil", universityLevel: 1, costs: { gold: 100, wood: 100, stone: 50, iron: 0, food: 0 }, durationSeconds: 45, buildingRequirements: {}, technologyRequirements: [], effect: { key: "happinessBase", value: 3, description: "+3 felicidad base" } },
   { id: "happiness_2", name: "Fueros de villa y gremios", branch: "civil", universityLevel: 3, costs: { gold: 350, wood: 150, stone: 150, iron: 20, food: 0 }, durationSeconds: 360, buildingRequirements: { castillo: 3, mercado: 2 }, technologyRequirements: ["happiness_1"], effect: { key: "happinessBase", value: 5, description: "+5 felicidad base por autogobierno gremial" } },
   { id: "happiness_4", name: "Justas, circo y festejos", branch: "civil", universityLevel: 3, costs: { gold: 400, wood: 220, stone: 260, iron: 40, food: 0 }, durationSeconds: Math.round(360 * RESEARCH_TIME_SCALE), buildingRequirements: { castillo: 3, universidad: 3, circo: 3 }, technologyRequirements: ["happiness_1"], effect: { key: "happinessBase", value: 3, description: "+3 felicidad base" } },
-  { id: "happiness_5", name: "Exención de cargas y patronato", branch: "civil", universityLevel: 3, costs: { gold: 400, wood: 180, stone: 180, iron: 40, food: 0 }, durationSeconds: Math.round(360 * RESEARCH_TIME_SCALE), buildingRequirements: { castillo: 3, universidad: 3, mercado: 2 }, technologyRequirements: ["happiness_1"], effect: { key: "taxTolerance", value: -0.50, description: "−50 % penalización por impuestos altos" } },
+  { id: "happiness_5", name: "Exención de cargas y patronato", branch: "civil", universityLevel: 3, costs: { gold: 400, wood: 180, stone: 180, iron: 40, food: 0 }, durationSeconds: Math.round(360 * RESEARCH_TIME_SCALE), buildingRequirements: { castillo: 3, universidad: 3, mercado: 2 }, technologyRequirements: ["happiness_1"], effect: { key: "taxTolerance", value: -0.20, description: "−20 % penalización por impuestos altos" } },
 
   // --- RAMA MILITAR, METALURGIA Y DOCTRINA ---
   { id: "training_1", name: "Doctrina de instrucción de levas", branch: "militar", universityLevel: 1, costs: { gold: 100, wood: 80, stone: 50, iron: 20, food: 0 }, durationSeconds: 45, buildingRequirements: { cuartel: 1 }, technologyRequirements: [], effect: { key: "trainingDuration", value: -0.05, description: "−5 % duración de entrenamiento militar" } },
@@ -1364,6 +1417,14 @@ export const MAP = {
 export const TERRITORIES = {
   /** Límite estricto de territorios poseídos por reino (incluye la capital). */
   MAX_PER_KINGDOM: 100,
+  /**
+   * [REBALANCEO P0 2026-12-14] Tope total del bono de producción por terreno,
+   * por recurso (1,00 = +100 % máximo). Sin tope, 100 bosques sumaban +1.500 %
+   * de madera; ahora el bono se satura en +100 % (≈7 bosques o 10 llanuras),
+   * en línea con los topes tecnológicos de producción. Se aplica al sumar los
+   * territorios del reino (readTerrainBonuses en economy.ts).
+   */
+  MAX_TERRAIN_PRODUCTION_BONUS_PER_RESOURCE: 1.00,
   /** Separación objetivo entre reinos al fundar (hexágonos). */
   SPAWN_SEPARATION_MIN: 40,
   SPAWN_SEPARATION_MAX: 60,

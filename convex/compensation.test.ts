@@ -4,7 +4,7 @@
  * REGALO ÚNICO POR CAÍDA DEL SERVIDOR (+30.000 × 5 CON CAPACIDAD DE ALMACÉN).
  *
  * Utiliza el backend real de Convex (convex-test) y las reglas reales de almacenamiento
- * (storageCapacity = floor((10.000 + 2.000 * nivelMercado) * multTecnología * multCivilización)).
+ * (storageCapacity = floor((10.000 + 3.500 * nivelMercado) * multTecnología * multCivilización)) [P0 2026-12-14].
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import React from "react";
@@ -141,8 +141,8 @@ async function assertSingleResourceRejected(
   const asUser = t.withIdentity(identity(userId));
   const kingdomId = await foundKingdom(t, asUser, `Reino ${label}`);
 
-  // Mercado 11 => tope = 32.000
-  await setBuildingLevel(t, kingdomId, "mercado", 11);
+  // Mercado 6 => tope = 31.000 [P0 2026-12-14: 10.000 + 3.500/nivel]
+  await setBuildingLevel(t, kingdomId, "mercado", 6);
   const initial = { gold: 0, wood: 0, stone: 0, iron: 0, food: 0 };
   initial[key] = stored;
   await setResources(t, kingdomId, initial);
@@ -198,7 +198,7 @@ afterEach(() => {
 describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y atómica de capacidad", () => {
   test("1. Jugador válido con capacidad suficiente cobra exactamente 30.000 de los cinco recursos (con liquidación económica previa)", async () => {
     const t = createTestBackend();
-    // Vikingos (+10 %) + storage_1 (+10 %) + Mercado 8 => storageCapacity(8, 1.21) = 31.460
+    // Vikingos (+10 %) + storage_1 (+10 %) + Mercado 8 => storageCapacity(8, 1.21) = 45.980
     const asUser = t.withIdentity(identity("user-p6-1"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Completo", "vikingos");
 
@@ -223,7 +223,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     expect(statusBefore.eligible).toBe(true);
     expect(statusBefore.canClaim).toBe(true);
     expect(statusBefore.capacityReport?.maxCapacity).toBe(storageCapacity(8, 1.1 * 1.1));
-    expect(statusBefore.capacityReport?.maxCapacity).toBe(31_460);
+    expect(statusBefore.capacityReport?.maxCapacity).toBe(45_980);
     expect(statusBefore.capacityReport?.allSufficient).toBe(true);
 
     const claim = await asUser.mutation(api.compensation.claimOutageCompensation, { kingdomId });
@@ -245,7 +245,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     // También comprobamos suma exacta sin producción adicional cuando el reloj no avanza
     const asExact = t.withIdentity(identity("user-p6-1-exact"));
     const kExact = await foundKingdom(t, asExact, "Reino Exacto");
-    await setBuildingLevel(t, kExact, "mercado", 14); // tope 38.000 >= 6.000 + 30.000
+    await setBuildingLevel(t, kExact, "mercado", 14); // tope 59.000 >= 6.000 + 30.000 [P0 2026-12-14]
     const beforeExact = await getResourcesDoc(t, kExact);
     await asExact.mutation(api.compensation.claimOutageCompensation, { kingdomId: kExact });
     const afterExact = await getResourcesDoc(t, kExact);
@@ -269,23 +269,23 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
   });
 
   test("2. Capacidad insuficiente para oro -> no recibe ningún recurso", async () => {
-    await assertSingleResourceRejected("gold", "oro", 5_000, 3_000);
+    await assertSingleResourceRejected("gold", "oro", 4_000, 3_000);
   });
 
   test("3. Capacidad insuficiente para madera -> no recibe ningún recurso", async () => {
-    await assertSingleResourceRejected("wood", "madera", 4_500, 2_500);
+    await assertSingleResourceRejected("wood", "madera", 3_500, 2_500);
   });
 
   test("4. Capacidad insuficiente para piedra -> no recibe ningún recurso", async () => {
-    await assertSingleResourceRejected("stone", "piedra", 3_000, 1_000);
+    await assertSingleResourceRejected("stone", "piedra", 2_000, 1_000);
   });
 
   test("5. Capacidad insuficiente para hierro -> no recibe ningún recurso", async () => {
-    await assertSingleResourceRejected("iron", "hierro", 2_001, 1);
+    await assertSingleResourceRejected("iron", "hierro", 1_001, 1);
   });
 
   test("6. Capacidad insuficiente para comida -> no recibe ningún recurso", async () => {
-    await assertSingleResourceRejected("food", "comida", 10_000, 8_000);
+    await assertSingleResourceRejected("food", "comida", 9_000, 8_000);
   });
 
   test("7. Varios recursos sin espacio -> identifica todos y no entrega ninguno", async () => {
@@ -293,14 +293,14 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const asUser = t.withIdentity(identity("user-p6-multi"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Múltiple");
 
-    // Mercado 10 => tope = 30.000
-    await setBuildingLevel(t, kingdomId, "mercado", 10);
+    // Mercado 6 => tope = 31.000 [P0 2026-12-14]
+    await setBuildingLevel(t, kingdomId, "mercado", 6);
     await setResources(t, kingdomId, {
-      gold: 4_000,  // falta 4.000
+      gold: 5_000,  // falta 4.000
       wood: 0,      // suficiente
-      stone: 1_500, // falta 1.500
+      stone: 2_500, // falta 1.500
       iron: 0,      // suficiente
-      food: 9_000,  // falta 9.000
+      food: 10_000, // falta 9.000
     });
 
     const status = await asUser.query(api.compensation.getOutageCompensationStatus, {});
@@ -334,11 +334,11 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     expect(msg).not.toContain("hierro");
 
     const after = await getResourcesDoc(t, kingdomId);
-    expect(after!.gold).toBe(4_000);
+    expect(after!.gold).toBe(5_000);
     expect(after!.wood).toBe(0);
-    expect(after!.stone).toBe(1_500);
+    expect(after!.stone).toBe(2_500);
     expect(after!.iron).toBe(0);
-    expect(after!.food).toBe(9_000);
+    expect(after!.food).toBe(10_000);
   });
 
   test("8. Tras liberar espacio suficiente (gasto o ampliación de Mercado), el jugador puede cobrar", async () => {
@@ -346,15 +346,15 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const asUser = t.withIdentity(identity("user-p6-free-space"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Ampliado");
 
-    // Inicial: Mercado 10 (tope 30.000), oro 2.500 => falta espacio para oro
-    await setBuildingLevel(t, kingdomId, "mercado", 10);
+    // Inicial: Mercado 6 (tope 31.000 [P0 2026-12-14]), oro 2.500 => falta espacio para oro
+    await setBuildingLevel(t, kingdomId, "mercado", 6);
     await setResources(t, kingdomId, { gold: 2_500, wood: 0, stone: 0, iron: 0, food: 0 });
 
     await expect(
       asUser.mutation(api.compensation.claimOutageCompensation, { kingdomId })
     ).rejects.toThrow(/oro/i);
 
-    // Gasta 2.500 de oro con spendResource real -> ahora oro = 0, disponible = 30.000 >= 30.000
+    // Gasta 2.500 de oro con spendResource real -> ahora oro = 0, disponible = 31.000 >= 30.000
     await asUser.mutation(api.economy.spendResource, {
       kingdomId,
       idempotencyKey: "liberar-oro-1",
@@ -384,7 +384,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
       asUser2.mutation(api.compensation.claimOutageCompensation, { kingdomId: kingdomId2 })
     ).rejects.toThrow(/capacidad de almacenamiento insuficiente/i);
 
-    await setBuildingLevel(t, kingdomId2, "mercado", 14); // tope 38.000
+    await setBuildingLevel(t, kingdomId2, "mercado", 14); // tope 59.000 [P0 2026-12-14]
     const claim2 = await asUser2.mutation(api.compensation.claimOutageCompensation, {
       kingdomId: kingdomId2,
     });
@@ -484,7 +484,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const t = createTestBackend();
     const asUser = t.withIdentity(identity("user-p6-concurrent"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Concurrente");
-    await setBuildingLevel(t, kingdomId, "mercado", 15); // tope 40.000
+    await setBuildingLevel(t, kingdomId, "mercado", 15); // tope 62.500 [P0 2026-12-14]
     const before = await getResourcesDoc(t, kingdomId);
 
     const results = await Promise.all([
@@ -518,7 +518,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const asUser = t.withIdentity(identity("user-p6-timeout"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Timeout");
 
-    // Mercado 13 (tope 36.000) con 6.000 iniciales: tras el primer cobro quedan 0 libres (< 30.000),
+    // Mercado 13 (tope 55.500 [P0 2026-12-14]) con 6.000 iniciales: tras el primer cobro el reintento es idempotente,
     // pero el reintento responde idempotentemente sin duplicar ni fallar falsamente.
     await setBuildingLevel(t, kingdomId, "mercado", 13);
     const before = await getResourcesDoc(t, kingdomId);
@@ -548,7 +548,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const t = createTestBackend();
     const asUser = t.withIdentity(identity("user-p6-already"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Ya Cobrado");
-    await setBuildingLevel(t, kingdomId, "mercado", 20); // tope 50.000 -> incluso tras +30.000 queda espacio
+    await setBuildingLevel(t, kingdomId, "mercado", 20); // tope 80.000 [P0 2026-12-14] -> incluso tras +30.000 queda espacio
 
     const first = await asUser.mutation(api.compensation.claimOutageCompensation, { kingdomId });
     expect(first.alreadyClaimed).toBe(false);
@@ -709,10 +709,10 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const asUser = t.withIdentity(identity("user-p6-atomic-rollback"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Rollback");
 
-    // Mercado 11 (tope 32.000): 4 recursos con espacio suficiente y 1 recurso (comida) sin espacio.
+    // Mercado 6 (tope 31.000 [P0 2026-12-14]): 4 recursos con espacio suficiente y 1 recurso (comida) sin espacio.
     // Con tiempo anterior, settleRelationalKingdomEconomy intentaría actualizar recursos antes del fallo;
     // al lanzar ConvexError la transacción revierte completamente todos los saldos y lastUpdated.
-    await setBuildingLevel(t, kingdomId, "mercado", 11);
+    await setBuildingLevel(t, kingdomId, "mercado", 6);
     const customTime = T0 - 3_600_000;
     await t.run(async (ctx) => {
       const doc = await ctx.db
@@ -721,10 +721,10 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
         .first();
       await ctx.db.patch(doc!._id, {
         gold: 1_000,
-        wood: 1_200,
+        wood: 900,
         stone: 800,
         iron: 400,
-        food: 5_000, // disponible = 27.000 < 30.000
+        food: 5_000, // disponible = 26.000 < 30.000
         lastUpdated: customTime,
         settlementInitialized: true,
       });
@@ -756,7 +756,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
   test("18. La consulta de estado refleja la economía liquidada y obras/tecnologías vencidas igual que la mutación", async () => {
     const t = createTestBackend();
     // Vikingos (+10 % capacidad) con Mercado 7 en BD + mejora vencida a Mercado 8 en cola
-    // y tecnología storage_1 vencida en cola => storageCapacity(8, 1.1 * 1.1) = 31.460
+    // y tecnología storage_1 vencida en cola => storageCapacity(8, 1.1 * 1.1) = 45.980
     const asUser = t.withIdentity(identity("user-p6-query-parity"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Coherente", "vikingos");
     await setBuildingLevel(t, kingdomId, "mercado", 7);
@@ -787,7 +787,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
 
     const status = await asUser.query(api.compensation.getOutageCompensationStatus, {});
     const expectedCap = storageCapacity(8, 1.1 * 1.1);
-    expect(expectedCap).toBe(31_460);
+    expect(expectedCap).toBe(45_980);
     expect(status.capacityReport?.maxCapacity).toBe(expectedCap);
     expect(status.canClaim).toBe(true);
     // Los recursos proyectados deben haber avanzado desde 1.000 por producción/impuestos
@@ -813,15 +813,15 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const asUser = t.withIdentity(identity("user-p6-drift-reject"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Deriva");
 
-    // Mercado 13 => tope 36.000. En T0 oro = 5.995 -> disponible = 30.005 >= 30.000 -> canClaim = true.
-    await setBuildingLevel(t, kingdomId, "mercado", 13);
-    await setResources(t, kingdomId, { gold: 5_995, wood: 1_000, stone: 1_000, iron: 1_000, food: 1_000 });
+    // Mercado 8 => tope 38.000 [P0 2026-12-14]. En T0 oro = 7.995 -> disponible = 30.005 >= 30.000 -> canClaim = true.
+    await setBuildingLevel(t, kingdomId, "mercado", 8);
+    await setResources(t, kingdomId, { gold: 7_995, wood: 1_000, stone: 1_000, iron: 1_000, food: 1_000 });
 
     const statusAtT0 = await asUser.query(api.compensation.getOutageCompensationStatus, {});
     expect(statusAtT0.canClaim).toBe(true);
-    expect(statusAtT0.capacityReport?.maxCapacity).toBe(36_000);
+    expect(statusAtT0.capacityReport?.maxCapacity).toBe(38_000);
 
-    // Pasa 1 hora sin actualizar en cliente: la recaudación/producción eleva el oro por encima de 6.000
+    // Pasa 1 hora sin actualizar en cliente: la recaudación/producción eleva el oro por encima de 8.000
     vi.setSystemTime(T0 + 3_600_000);
     const snapshotBeforeClick = await getResourcesDoc(t, kingdomId);
 
@@ -850,9 +850,9 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const asUser = t.withIdentity(identity("user-p6-boundary"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Umbral");
 
-    // Mercado 13 => tope exacto 36.000
-    await setBuildingLevel(t, kingdomId, "mercado", 13);
-    await setResources(t, kingdomId, { gold: 6_000.5, wood: 6_000, stone: 6_000, iron: 6_000, food: 6_000 });
+    // Mercado 8 => tope exacto 38.000 [P0 2026-12-14]
+    await setBuildingLevel(t, kingdomId, "mercado", 8);
+    await setResources(t, kingdomId, { gold: 8_000.5, wood: 8_000, stone: 8_000, iron: 8_000, food: 8_000 });
 
     const lowStatus = await asUser.query(api.compensation.getOutageCompensationStatus, {});
     expect(lowStatus.canClaim).toBe(false);
@@ -863,8 +863,8 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
       asUser.mutation(api.compensation.claimOutageCompensation, { kingdomId })
     ).rejects.toThrow(/oro/i);
 
-    // Bajamos exactamente a 6.000 (disponible = 30.000 exactos): tanto consulta como mutación aceptan
-    await setResources(t, kingdomId, { gold: 6_000, wood: 6_000, stone: 6_000, iron: 6_000, food: 6_000 });
+    // Bajamos exactamente a 8.000 (disponible = 30.000 exactos): tanto consulta como mutación aceptan
+    await setResources(t, kingdomId, { gold: 8_000, wood: 8_000, stone: 8_000, iron: 8_000, food: 8_000 });
     const exactStatus = await asUser.query(api.compensation.getOutageCompensationStatus, {});
     expect(exactStatus.canClaim).toBe(true);
     expect(exactStatus.capacityReport?.allSufficient).toBe(true);
@@ -872,8 +872,8 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const claim = await asUser.mutation(api.compensation.claimOutageCompensation, { kingdomId });
     expect(claim.status).toBe("claimed");
     const after = await getResourcesDoc(t, kingdomId);
-    expect(after!.gold).toBe(36_000);
-    expect(after!.food).toBe(36_000);
+    expect(after!.gold).toBe(38_000);
+    expect(after!.food).toBe(38_000);
   });
 
   test("21. Si falla calculateSettlementProgress, la consulta devuelve capacityVerifiable: false y canClaim: false", async () => {
@@ -902,7 +902,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const asUser = t.withIdentity(identity("user-p6-recoverable"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Recuperable");
 
-    await setBuildingLevel(t, kingdomId, "mercado", 14); // tope 38.000 >= 36.000
+    await setBuildingLevel(t, kingdomId, "mercado", 14); // tope 59.000 >= 36.000 [P0 2026-12-14]
 
     let savedPop: any = null;
     await t.run(async (ctx) => {
@@ -1020,7 +1020,7 @@ describe("Punto 6: Regalo único de +30.000 × 5 con comprobación obligatoria y
     const asUser = t.withIdentity(identity("user-p6-recovery-after-fail"));
     const kingdomId = await foundKingdom(t, asUser, "Reino Recuperación");
 
-    await setBuildingLevel(t, kingdomId, "mercado", 14); // tope 38.000 >= 36.000
+    await setBuildingLevel(t, kingdomId, "mercado", 14); // tope 59.000 >= 36.000 [P0 2026-12-14]
 
     const spy = vi.spyOn(economyAdapter, "adaptRemoteDocumentsToEconomicState").mockImplementation(() => {
       throw new Error("Fallo temporal");

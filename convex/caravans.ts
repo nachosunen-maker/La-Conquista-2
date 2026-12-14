@@ -13,24 +13,21 @@ import { requireOwner } from "./buildings";
 import { settleRelationalKingdomEconomy } from "./economy";
 import { isKingdomOwner } from "./kingdomAccess";
 import { EXPANSION } from "./balanceConfig";
-import { createFoundationCaravanPlan, foundationCaravanCosts } from "./caravanRules";
+import {
+  createFoundationCaravanPlan,
+  foundationCaravanCosts,
+  hasCityWithinSeparation,
+} from "./caravanRules";
+import { readKnownCellIds } from "./territories";
 import { computeTechnologyModifiers, maxCitiesUnlocked, readCompletedTechnologyIds } from "./technologyRules";
 import { parseCellId, type HexCoord } from "./territoryRules";
 import type { ResourceType } from "./economyCalculations";
 
 async function cityState(ctx: { db: any }, kingdom: any) {
-  const [cities, caravans, allCities, homeTerritories] = await Promise.all([
+  const [cities, caravans] = await Promise.all([
     ctx.db.query("cities").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id)).collect(),
     ctx.db.query("foundationCaravans").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id)).collect(),
-    ctx.db.query("cities").collect(),
-    ctx.db.query("territories").collect(),
   ]);
-  const existingCityCoords: HexCoord[] = [
-    ...allCities.map((city: any) => ({ q: city.q, r: city.r })),
-    ...homeTerritories
-      .filter((territory: any) => territory.isHome)
-      .map((territory: any) => ({ q: territory.q, r: territory.r })),
-  ];
   const homeCoord: HexCoord | null = kingdom.homeTerritoryId
     ? parseCellId(kingdom.homeTerritoryId)
     : null;
@@ -39,9 +36,28 @@ async function cityState(ctx: { db: any }, kingdom: any) {
     caravans,
     citiesOwned: 1 + cities.length, // la capital cuenta como ciudad 1
     caravansInTransit: caravans.filter((caravan: any) => caravan.status === "en_ruta").length,
-    existingCityCoords,
     homeCoord,
   };
+}
+
+/**
+ * Coordenadas de todas las ciudades fundadas y capitales (isHome) existentes.
+ * Acotado: `cities` tiene como mucho 9 filas por reino y las capitales se
+ * leen por el índice `by_is_home`, sin `collect()` de las 30.301 filas de
+ * `territories` (antes `cityState` lo hacía en cada consulta/creación).
+ */
+async function existingCityCoords(ctx: { db: any }): Promise<HexCoord[]> {
+  const [allCities, homeTerritories] = await Promise.all([
+    ctx.db.query("cities").collect(),
+    ctx.db
+      .query("territories")
+      .withIndex("by_is_home", (q: any) => q.eq("isHome", true))
+      .collect(),
+  ]);
+  return [
+    ...allCities.map((city: any) => ({ q: city.q, r: city.r })),
+    ...homeTerritories.map((territory: any) => ({ q: territory.q, r: territory.r })),
+  ];
 }
 
 export const getFoundationState = query({
@@ -95,13 +111,16 @@ export const createFoundationCaravan = mutation({
     }
     const now = Date.now();
     const settled = await settleRelationalKingdomEconomy(ctx, kingdom, userId, now);
-    const [state, completedIds, targetTerritory] = await Promise.all([
+    const [state, completedIds, targetTerritory, cityCoords, knownCellIds] = await Promise.all([
       cityState(ctx, kingdom),
       readCompletedTechnologyIds(ctx, args.kingdomId),
       ctx.db
         .query("territories")
         .withIndex("by_q_r", (q) => q.eq("q", args.targetQ).eq("r", args.targetR))
         .first(),
+      existingCityCoords(ctx),
+      // Niebla: el destino debe ser conocido por el reino (anti-oráculo).
+      readKnownCellIds(ctx, args.kingdomId),
     ]);
     if (!state.homeCoord) throw new ConvexError("El reino aún no tiene capital en el mapa.");
     const modifiers = computeTechnologyModifiers(completedIds);
@@ -112,7 +131,8 @@ export const createFoundationCaravan = mutation({
       resources: settled.settledResources,
       origin: state.homeCoord,
       target: { q: args.targetQ, r: args.targetR },
-      existingCityCoords: state.existingCityCoords,
+      existingCityCoords: cityCoords,
+      knownCellIds,
       targetOccupied: Boolean(targetTerritory?.ownerKingdomId),
       now,
       marchSpeedBonus: modifiers.marchSpeedBonus,
@@ -151,18 +171,32 @@ export const completeFoundationCaravan = internalMutation({
     if (!caravan || caravan.status !== "en_ruta") return { success: true, founded: false };
     const now = Date.now();
     if (now < caravan.completesAt) throw new Error("La caravana aún no ha llegado.");
-    const [territory, existingCity, kingdomCities] = await Promise.all([
+    const [territory, existingCity, kingdomCities, cityCoords] = await Promise.all([
       ctx.db
         .query("territories")
         .withIndex("by_q_r", (q) => q.eq("q", caravan.targetQ).eq("r", caravan.targetR))
         .first(),
       ctx.db.query("cities").withIndex("by_cell", (q) => q.eq("cellId", caravan.targetCellId)).first(),
       ctx.db.query("cities").withIndex("by_kingdom", (q) => q.eq("kingdomId", caravan.kingdomId)).collect(),
+      existingCityCoords(ctx),
     ]);
     const citiesOwned = 1 + kingdomCities.length;
-    const blocked = Boolean(territory?.ownerKingdomId) || Boolean(existingCity) || citiesOwned >= EXPANSION.MAX_CITIES;
+    // Reverificación al llegar: la separación de 15 se comprueba contra las
+    // ciudades/castillos existentes AHORA, no al salir. Si otra caravana
+    // fundó a menos de 15 mientras esta viajaba, se aplica la misma política
+    // que casilla ocupada (reembolso del 50 %, abajo).
+    const tooCloseAtArrival = hasCityWithinSeparation(
+      { q: caravan.targetQ, r: caravan.targetR },
+      cityCoords
+    );
+    const blocked =
+      Boolean(territory?.ownerKingdomId) ||
+      Boolean(existingCity) ||
+      tooCloseAtArrival ||
+      citiesOwned >= EXPANSION.MAX_CITIES;
     if (blocked) {
-      // La casilla se ocupó en ruta (o se alcanzó el límite): vuelve la mitad.
+      // La casilla se ocupó en ruta, quedó demasiado cerca de una ciudad
+      // fundada mientras tanto, o se alcanzó el límite: vuelve la mitad.
       const resources = await ctx.db
         .query("resources")
         .withIndex("by_kingdom", (q) => q.eq("kingdomId", caravan.kingdomId))

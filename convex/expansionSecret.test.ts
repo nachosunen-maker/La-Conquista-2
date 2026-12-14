@@ -186,6 +186,8 @@ describe("Caravana de fundación", () => {
     target: { q: 20, r: 0 },
     existingCityCoords: [{ q: 0, r: 0 }],
     targetOccupied: false,
+    // Destino y capital conocidos según la niebla (requisito anti-oráculo).
+    knownCellIds: new Set(["0,0", "14,0", "20,0"]),
     now: Date.now(),
   };
 
@@ -238,6 +240,10 @@ describe("Caravana de fundación", () => {
       await ctx.db.patch(resources!._id, { ...RICH });
       await ctx.db.insert("territories", {
         cellId: "0,0", q: 0, r: 0, terrain: "llanura", ownerKingdomId: kingdomId, isHome: true,
+      });
+      // El destino debe estar explorado/conocido por el reino (niebla).
+      await ctx.db.insert("exploredTerritories", {
+        kingdomId, cellId: "20,0", discoveredAt: Date.now(),
       });
     });
     const stateBefore = await asUser.query(api.caravans.getFoundationState, { kingdomId });

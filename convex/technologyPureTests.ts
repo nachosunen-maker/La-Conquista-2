@@ -493,7 +493,7 @@ export function runTechnologyTests(): TechnologyTestResult[] {
     const noneOk = modNone.researchDuration === 1.0 && modNone.constructionCost === 1.0 && modNone.housingCapacityBonus === 0 && modNone.taxToleranceReduction === 0;
     const eduOk = Math.abs(modEdu.researchDuration - 0.92) < 1e-9;
     const conOk = Math.abs(modCon.constructionCost - 0.94) < 1e-9;
-    const taxOk = Math.abs(modTax.taxToleranceReduction - 0.50) < 1e-9;
+    const taxOk = Math.abs(modTax.taxToleranceReduction - 0.20) < 1e-9; // [P0 2026-12-14] tolerancia fiscal 50 % → 20 %
     const houCapOk = TECH_EFFECT_CAPS.housingCapacity === 0.30;
 
     results.push({
@@ -1151,14 +1151,14 @@ export function runTechnologyTests(): TechnologyTestResult[] {
     });
 
     // Cálculo manual de capacidad de almacén con mercado nv2 + trade_1 (+15 %) + romanos (×1.00):
-    // (10000 + 2*2000) * 1.15 = 14000 * 1.15 = 16100
+    // (10000 + 2*3500) * 1.15 = 17000 * 1.15 = 19550 [P0 2026-12-14: 3.500/nivel de Mercado]
     const expectedCap = effectiveKingdomStorageCapacity({ marketLevel: 2, technologyMultiplier: 1.15, civilization: "romanos" });
     const c1 = simResult.success;
     const c2 = baseResult.success;
     const c3 = !!simResult.extended;
     const c4 = !!baseResult.extended;
-    const c5 = expectedCap === 16099;
-    const c6 = simResult.extended?.storageCapacity === 16099;
+    const c5 = expectedCap === 19550;
+    const c6 = simResult.extended?.storageCapacity === 19550;
     const c7 = (simResult.extended?.dailyProduction.food ?? 0) > (baseResult.extended?.dailyProduction.food ?? 0);
     const c8 = (simResult.extended?.dailyProduction.wood ?? 0) > (baseResult.extended?.dailyProduction.wood ?? 0);
     const c9 = (simResult.extended?.dailyProduction.stone ?? 0) > (baseResult.extended?.dailyProduction.stone ?? 0);

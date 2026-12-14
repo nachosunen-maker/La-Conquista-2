@@ -34,7 +34,6 @@ import {
   generateWorldCells,
   hexDistance,
   hexNeighbors,
-  inspectWorldIntegrity,
   parseCellId,
   cellId,
   planTerritoryCapCleanup,
@@ -155,65 +154,226 @@ export async function patchTerritoryCell(ctx: MutationCtx, cellIdStr: string, up
 }
 
 /**
- * Asegura la existencia de las 30.301 celdas del mundo hexagonal canónico (radio 100).
- * Valida la correspondencia real de coordenadas contra `generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED)`
- * en lugar de confiar únicamente en el recuento total de registros.
- * Conserva íntegramente todos los registros existentes (terrenos, propietarios, capitales
- * y fechas de reclamación) e inserta únicamente las celdas canónicas faltantes.
- * Es estrictamente idempotente y no destructiva.
+ * Ampliación del mundo a radio 100 (30.301 celdas) TROCEADA, idempotente y
+ * reanudable (P0-4 de la auditoría 2026-12-14).
+ *
+ * Antes `expandWorld` insertaba las 22.650 celdas nuevas (7.651 → 30.301) en
+ * una sola transacción con dos `collect()` de toda la tabla: riesgo real de
+ * chocar con los límites de Convex en el rack. Ahora cada llamada procesa un
+ * lote acotado de columnas `q` (índice `by_q_r`, prefijo `q`: cada columna
+ * tiene como mucho 201 celdas canónicas), inserta solo las canónicas que
+ * falten en esas columnas —conservando intactas las existentes: terreno,
+ * propietario, capital y fecha— y, si quedan columnas, se reprograma a sí
+ * misma con el scheduler hasta terminar. Ningún lote lee la tabla entera.
+ *
+ * Compatibilidad: se sigue invocando a mano como `expandWorld({})`; eso
+ * arranca la cadena completa de lotes. La respuesta describe el PRIMER lote
+ * (campo `added` = celdas insertadas en ese lote, no el total) y si la cadena
+ * quedó programada (`scheduled`). Para reanudar a mano una cadena interrumpida
+ * (p. ej. si se pierde la función programada al migrar: el backup no las
+ * conserva) basta volver a invocar `expandWorld({})` —re-escanea desde el
+ * principio sin duplicar— o pasar los `resumeArgs` devueltos por el último
+ * lote ejecutado para continuar donde quedó. Re-ejecutar con el mundo ya
+ * completo es un escaneo sin inserciones (`added` total 0).
+ *
+ * Los contadores acumulados viajan en los argumentos entre lotes
+ * (`addedSoFar`, etc.), así el último lote puede declarar `isComplete` /
+ * `isExact` solo cuando el escaneo cubrió el disco entero desde `q=-100`
+ * (`scanFromStart`); en un lote parcial esos campos son `null` (desconocido),
+ * nunca una afirmación falsa. `duplicateRecords` y `outOfBoundsRecords`
+ * cuentan las filas anómalas dentro de las columnas escaneadas; las filas con
+ * `q` fuera de [-100, 100] se detectan en el lote final con dos lecturas
+ * acotadas (`take(1)`) y, si existe alguna, `isExact` es false y `totalCells`
+ * queda `null` porque su número exacto no se contó.
  */
-export async function ensureWorld(ctx: MutationCtx): Promise<number> {
-  const existing = await ctx.db.query("territories").collect();
-  const existingCanonicalIds = new Set<string>();
-  for (const cell of existing) {
-    const parsed = parseCellId(cell.cellId);
-    if (parsed && parsed.q === cell.q && parsed.r === cell.r && isInsideWorld(parsed, MAP.RADIUS)) {
-      existingCanonicalIds.add(cell.cellId);
-    }
-  }
+const EXPAND_WORLD_DEFAULT_BATCH_CELLS = 500;
+const EXPAND_WORLD_MAX_BATCH_CELLS = 2_000;
 
-  const targetCells = generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED);
+interface ExpandWorldBatchArgs {
+  cursorQ?: number;
+  batchCells?: number;
+  scheduleNext?: boolean;
+  scanFromStart?: boolean;
+  addedSoFar?: number;
+  canonicalPresentSoFar?: number;
+  duplicateRecordsSoFar?: number;
+  outOfBoundsRecordsSoFar?: number;
+}
+
+async function expandWorldBatch(ctx: MutationCtx, args: ExpandWorldBatchArgs) {
+  const radius = MAP.RADIUS;
+  const batchCells = Math.min(
+    EXPAND_WORLD_MAX_BATCH_CELLS,
+    Math.max(
+      1,
+      Math.floor(
+        Number.isFinite(args.batchCells)
+          ? (args.batchCells as number)
+          : EXPAND_WORLD_DEFAULT_BATCH_CELLS
+      )
+    )
+  );
+  const startQ = Math.max(
+    -radius,
+    Math.floor(Number.isFinite(args.cursorQ) ? (args.cursorQ as number) : -radius)
+  );
+  // Un escaneo solo puede certificar el mundo entero si empezó en la primera
+  // columna; al reanudar a mitad, el llamante debe propagar `scanFromStart`
+  // (viaja en `resumeArgs`) para conservar esa certificación.
+  const scanFromStart = args.scanFromStart ?? startQ <= -radius;
+
   let added = 0;
+  let canonicalPresent = 0;
+  let duplicateRecords = 0;
+  let outOfBoundsRecords = 0;
+  let processedCells = 0;
+  let q = startQ;
 
-  for (const cell of targetCells) {
-    if (!existingCanonicalIds.has(cell.cellId)) {
-      await ctx.db.insert("territories", {
-        cellId: cell.cellId,
-        q: cell.q,
-        r: cell.r,
-        terrain: cell.terrain,
-      });
-      existingCanonicalIds.add(cell.cellId);
-      added++;
+  // Lote por columnas enteras: se procesa al menos una columna y se para en
+  // cuanto las celdas canónicas examinadas alcanzan el tamaño del lote, así
+  // lecturas e inserciones por transacción quedan acotadas (~batchCells+201).
+  while (q <= radius && (processedCells === 0 || processedCells < batchCells)) {
+    const rMin = Math.max(-radius, -q - radius);
+    const rMax = Math.min(radius, -q + radius);
+    const rows = await ctx.db
+      .query("territories")
+      .withIndex("by_q_r", (index) => index.eq("q", q))
+      .collect();
+    const presentIds = new Set<string>();
+    for (const row of rows) {
+      const parsed = parseCellId(row.cellId);
+      const isCanonicalRow =
+        parsed !== null &&
+        parsed.q === row.q &&
+        parsed.r === row.r &&
+        row.r >= rMin &&
+        row.r <= rMax;
+      if (!isCanonicalRow) {
+        outOfBoundsRecords++;
+      } else if (presentIds.has(row.cellId)) {
+        duplicateRecords++;
+      } else {
+        presentIds.add(row.cellId);
+      }
     }
+    for (let r = rMin; r <= rMax; r++) {
+      processedCells++;
+      const id = cellId(q, r);
+      if (presentIds.has(id)) {
+        canonicalPresent++;
+      } else {
+        await ctx.db.insert("territories", {
+          cellId: id,
+          q,
+          r,
+          terrain: terrainForCell(q, r, MAP.WORLD_SEED, radius),
+        });
+        presentIds.add(id);
+        canonicalPresent++;
+        added++;
+      }
+    }
+    q++;
   }
 
-  return added;
+  const done = q > radius;
+  const totals = {
+    addedSoFar: (args.addedSoFar ?? 0) + added,
+    canonicalPresentSoFar: (args.canonicalPresentSoFar ?? 0) + canonicalPresent,
+    duplicateRecordsSoFar: (args.duplicateRecordsSoFar ?? 0) + duplicateRecords,
+    outOfBoundsRecordsSoFar: (args.outOfBoundsRecordsSoFar ?? 0) + outOfBoundsRecords,
+  };
+  const resumeArgs: ExpandWorldBatchArgs | null = done
+    ? null
+    : {
+        cursorQ: q,
+        batchCells,
+        scheduleNext: args.scheduleNext,
+        scanFromStart,
+        ...totals,
+      };
+
+  let scheduled = false;
+  if (!done && args.scheduleNext !== false) {
+    await ctx.scheduler.runAfter(0, internal.territories.expandWorld, {
+      ...resumeArgs,
+      scheduleNext: true,
+    });
+    scheduled = true;
+  }
+
+  // Solo el lote final de un escaneo completo puede certificar el resultado.
+  let isComplete: boolean | null = null;
+  let isExact: boolean | null = null;
+  let totalCells: number | null = null;
+  if (done && scanFromStart) {
+    const [belowRange, aboveRange] = await Promise.all([
+      ctx.db
+        .query("territories")
+        .withIndex("by_q_r", (index) => index.lt("q", -radius))
+        .take(1),
+      ctx.db
+        .query("territories")
+        .withIndex("by_q_r", (index) => index.gt("q", radius))
+        .take(1),
+    ]);
+    const hasOutOfRangeQ = belowRange.length > 0 || aboveRange.length > 0;
+    isComplete = totals.canonicalPresentSoFar === MAP.MAX_CELLS;
+    isExact =
+      isComplete &&
+      totals.duplicateRecordsSoFar === 0 &&
+      totals.outOfBoundsRecordsSoFar === 0 &&
+      !hasOutOfRangeQ;
+    totalCells = hasOutOfRangeQ
+      ? null
+      : totals.canonicalPresentSoFar +
+        totals.duplicateRecordsSoFar +
+        totals.outOfBoundsRecordsSoFar;
+  }
+
+  return {
+    success: true,
+    /** Celdas insertadas en ESTE lote (antes: total de la única transacción). */
+    added,
+    processedCells,
+    fromQ: startQ,
+    nextCursorQ: done ? null : q,
+    done,
+    scheduled,
+    resumeArgs,
+    addedTotal: totals.addedSoFar,
+    canonicalCells: done && scanFromStart ? totals.canonicalPresentSoFar : null,
+    expectedCanonicalCells: MAP.MAX_CELLS,
+    missingCanonicalCells:
+      done && scanFromStart ? MAP.MAX_CELLS - totals.canonicalPresentSoFar : null,
+    duplicateRecords: totals.duplicateRecordsSoFar,
+    outOfBoundsRecords: totals.outOfBoundsRecordsSoFar,
+    totalCells,
+    isComplete,
+    isExact,
+    radius,
+  };
 }
 
 /**
- * Mutación para ampliar el mundo de forma idempotente a radio 100 (30.301 celdas).
+ * Mutación interna para ampliar el mundo a radio 100 (30.301 celdas) por
+ * lotes idempotentes y reanudables. Invocación habitual, sin argumentos:
+ * arranca la cadena y el scheduler la continúa hasta completar. Ver el
+ * comentario de `expandWorldBatch` para reanudación y semántica de la
+ * respuesta.
  */
 export const expandWorld = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const added = await ensureWorld(ctx);
-    const persisted = await ctx.db.query("territories").collect();
-    const integrity = inspectWorldIntegrity(persisted, MAP.RADIUS, MAP.WORLD_SEED);
-    return {
-      success: true,
-      added,
-      totalCells: persisted.length,
-      canonicalCells: integrity.uniqueCanonicalPresent,
-      expectedCanonicalCells: integrity.expectedCanonicalCells,
-      missingCanonicalCells: integrity.missingCellIds.length,
-      duplicateRecords: integrity.duplicateCellIds.length,
-      outOfBoundsRecords: integrity.outOfBoundsCellIds.length,
-      isComplete: integrity.isComplete,
-      isExact: integrity.isExact,
-      radius: MAP.RADIUS,
-    };
+  args: {
+    cursorQ: v.optional(v.number()),
+    batchCells: v.optional(v.number()),
+    scheduleNext: v.optional(v.boolean()),
+    scanFromStart: v.optional(v.boolean()),
+    addedSoFar: v.optional(v.number()),
+    canonicalPresentSoFar: v.optional(v.number()),
+    duplicateRecordsSoFar: v.optional(v.number()),
+    outOfBoundsRecordsSoFar: v.optional(v.number()),
   },
+  handler: async (ctx, args) => expandWorldBatch(ctx, args),
 });
 
 /** Asigna el territorio principal de un reino si aún no lo tiene (idempotente, sin escribir las 30.301 celdas). */

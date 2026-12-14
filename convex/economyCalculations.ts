@@ -9,6 +9,7 @@ import {
   TIME,
   FOOD,
   PRODUCTION_PER_WORKER_PER_DAY,
+  TERRITORIES,
 } from "./balanceConfig";
 
 // Constantes oficiales de la especificación maestra (centralizadas en balanceConfig.ts, P72)
@@ -37,6 +38,27 @@ export type ResourceType = (typeof VALID_RESOURCE_TYPES)[number];
 
 export function isValidResourceType(resourceType: string): resourceType is ResourceType {
   return VALID_RESOURCE_TYPES.includes(resourceType as ResourceType);
+}
+
+/**
+ * [REBALANCEO P0 2026-12-14] Tope al bono total de producción por terreno,
+ * por oficio/recurso: cada bono sumado de los territorios poseídos se satura
+ * en TERRITORIES.MAX_TERRAIN_PRODUCTION_BONUS_PER_RESOURCE (+100 %). Sin este
+ * tope, 100 bosques (+15 % de madera cada uno) daban +1.500 % de producción.
+ * Los bonos negativos o no finitos se descartan a 0 (los terrenos actuales
+ * solo aportan bonos positivos).
+ */
+export function capTerrainProductionBonuses<T extends string>(
+  bonuses: Partial<Record<T, number>>,
+  cap: number = TERRITORIES.MAX_TERRAIN_PRODUCTION_BONUS_PER_RESOURCE
+): Partial<Record<T, number>> {
+  const safeCap = Number.isFinite(cap) && cap >= 0 ? cap : 0;
+  const capped: Partial<Record<T, number>> = {};
+  for (const [job, bonus] of Object.entries(bonuses) as [T, number | undefined][]) {
+    if (typeof bonus !== "number" || !Number.isFinite(bonus) || bonus <= 0) continue;
+    capped[job] = Math.min(safeCap, bonus);
+  }
+  return capped;
 }
 
 export interface WorkersDistribution {

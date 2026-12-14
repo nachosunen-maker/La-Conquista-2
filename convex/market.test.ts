@@ -197,8 +197,8 @@ describe("Mercado — Reducción Progresiva de Comisión por Nivel", () => {
   it("Prueba G: Desbloqueo y capacidades de almacenamiento intactas", () => {
     expect(UNLOCK_MERCADO_MIN_LEVEL).toBe(4);
     expect(storageCapacity(0)).toBe(STORAGE.BASE_CAPACITY);
-    expect(storageCapacity(4)).toBe(18_000);
-    expect(storageCapacity(10)).toBe(30_000);
-    expect(storageCapacity(4, 1.10)).toBe(19_800);
+    expect(storageCapacity(4)).toBe(24_000); // [P0 2026-12-14] 10.000 + 3.500×4
+    expect(storageCapacity(10)).toBe(45_000);
+    expect(storageCapacity(4, 1.10)).toBe(26_400);
   });
 });

@@ -15,9 +15,9 @@ describe("Civilizaciones — Verificación de Reglas y Almacenes", () => {
     const capacityL0 = storageCapacity(0, vikingPassive.storageCapacityMultiplier);
     expect(capacityL0).toBe(11_000); // 10.000 * 1.10
 
-    // Mercado Nivel 1 (Base 12.000)
+    // Mercado Nivel 1 (Base 13.500 = 10.000 + 3.500 [P0 2026-12-14])
     const capacityL1 = storageCapacity(1, vikingPassive.storageCapacityMultiplier);
-    expect(capacityL1).toBe(13_200); // 12.000 * 1.10
+    expect(capacityL1).toBe(14_850); // 13.500 * 1.10
   });
 
   it("Vikingos: ausencia de doble aplicación del +10 %", () => {
@@ -25,10 +25,10 @@ describe("Civilizaciones — Verificación de Reglas y Almacenes", () => {
     const mult1 = vikingPassive.storageCapacityMultiplier ?? 1.0;
     const capacityOnce = storageCapacity(1, mult1);
     
-    // Si se aplicara dos veces (1.10 * 1.10 = 1.21), el resultado sería 14.520
+    // Si se aplicara dos veces (1.10 * 1.10 = 1.21), el resultado sería 16.335
     const capacityTwice = storageCapacity(1, mult1 * mult1);
     
-    expect(capacityOnce).toBe(13_200);
+    expect(capacityOnce).toBe(14_850);
     expect(capacityOnce).not.toBe(capacityTwice);
   });
 
@@ -44,7 +44,7 @@ describe("Civilizaciones — Verificación de Reglas y Almacenes", () => {
       expect(capL0).toBe(10_000);
       
       const capL1 = storageCapacity(1, mult);
-      expect(capL1).toBe(12_000);
+      expect(capL1).toBe(13_500); // 10.000 + 3.500×1 [P0 2026-12-14]
     }
   });
 

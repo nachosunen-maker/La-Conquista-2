@@ -20,6 +20,7 @@ import { isKingdomOwner } from "./kingdomAccess";
 import { pickRandomUniqueColor } from "./kingdomColors";
 import {
   simulateEconomicProgress,
+  capTerrainProductionBonuses,
   validatePopulationIntegrity,
   validateKingdomResources,
   validateSpendParameters,
@@ -54,6 +55,7 @@ export {
   type SettlementResult,
   type RegimeChangeResult,
   simulateEconomicProgress,
+  capTerrainProductionBonuses,
   validatePopulationIntegrity,
   validateKingdomResources,
   validateSpendParameters,
@@ -150,7 +152,9 @@ async function readTerrainBonuses(ctx: any, kingdomId: any): Promise<Partial<Rec
         bonuses[key] = (bonuses[key] ?? 0) + bonus;
       }
     }
-    return bonuses;
+    // [REBALANCEO P0 2026-12-14] Tope por recurso (+100 %): 100 bosques ya no
+    // dan +1.500 % de madera. Ver TERRITORIES.MAX_TERRAIN_PRODUCTION_BONUS_PER_RESOURCE.
+    return capTerrainProductionBonuses(bonuses);
   } catch {
     return {};
   }
@@ -1368,6 +1372,18 @@ export const resetKingdom = mutation({
     for (const au of armyUnits) await ctx.db.delete(au._id);
     const espionageReports = await ctx.db.query("espionageReports").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect();
     for (const er of espionageReports) await ctx.db.delete(er._id);
+    // [REBALANCEO P0 2026-12-14] Ciudades fundadas y caravanas de fundación del
+    // reino anterior: sin borrarlas, las ciudades viejas seguirían contando para
+    // el límite de 10 y una caravana en ruta podría fundar para el reino
+    // reiniciado. La función programada de llegada (completeFoundationCaravan)
+    // no guarda su id de scheduler en el documento, así que no se puede cancelar
+    // con ctx.scheduler.cancel; al borrar la caravana, cuando el scheduler la
+    // dispare encontrará el documento ausente y será un no-op (mismo patrón que
+    // el resto de colas borradas arriba).
+    const cities = await ctx.db.query("cities").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect();
+    for (const city of cities) await ctx.db.delete(city._id);
+    const foundationCaravans = await ctx.db.query("foundationCaravans").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect();
+    for (const caravan of foundationCaravans) await ctx.db.delete(caravan._id);
 
     // 3. Reset campos de fundación y valores iniciales
     const now = Date.now();

@@ -2,6 +2,14 @@
  * LA CONQUISTA — CARAVANA DE FUNDACIÓN (diseño aprobado 2026-12-14)
  * Reglas puras: coste por ciudad, límite de 10, separación considerable entre
  * ciudades y duración de marcha con la matemática existente (marchTimeSeconds).
+ * Anti-oráculo de niebla (auditoría 2026-12-14): fundar exige que la casilla
+ * destino sea CONOCIDA por el reino (niebla: propia, visión inicial, explorada
+ * o expedición vencida — ver `readKnownCellIds` en territories.ts). Para una
+ * casilla no conocida el error es siempre el mismo genérico, esté libre,
+ * ocupada o demasiado cerca de otra ciudad, para que sondear el mapa con
+ * intentos de fundación no revele nada. El error específico de cercanía solo
+ * se da cuando la ciudad que incumple la separación también es conocida; si
+ * está en la niebla, se devuelve el genérico.
  * La interceptación/saqueo en ruta queda para la actualización completa de
  * caravanas; aquí se implementa lo mínimo coherente: crear, viajar y fundar.
  */
@@ -25,6 +33,24 @@ export function foundationCaravanCosts(cityNumber: number): ResourceCosts {
   };
 }
 
+/**
+ * Error único para todo destino que el reino no puede verificar en su mapa
+ * conocido: casilla no explorada, o separación incumplida por una ciudad que
+ * sigue en la niebla. No distingue ocupación de cercanía a propósito.
+ */
+export const FOUNDATION_TARGET_UNAVAILABLE_ERROR =
+  "No puedes fundar en esa casilla: debe estar explorada por tu reino, libre y con la separación exigida respecto a otras ciudades.";
+
+/** ¿Hay alguna ciudad/castillo a menos de la separación mínima del destino? */
+export function hasCityWithinSeparation(
+  target: HexCoord,
+  existingCityCoords: ReadonlyArray<HexCoord>
+): boolean {
+  return existingCityCoords.some(
+    (coord) => hexDistance(coord, target) < EXPANSION.MIN_CITY_SEPARATION_HEX
+  );
+}
+
 export interface FoundationCaravanPlan {
   cityNumber: number;
   costs: ResourceCosts;
@@ -44,9 +70,15 @@ export function createFoundationCaravanPlan(input: {
   resources: Record<ResourceType, number>;
   origin: HexCoord;
   target: HexCoord;
-  /** Coordenadas de todas las ciudades existentes conocidas (propias y ajenas). */
+  /** Coordenadas de todas las ciudades/castillos existentes (propias y ajenas). */
   existingCityCoords: ReadonlyArray<HexCoord>;
   targetOccupied: boolean;
+  /**
+   * Casillas conocidas por el reino según la niebla ("q,r"): propias, visión
+   * inicial, exploradas y expediciones vencidas (`readKnownCellIds`). El
+   * destino debe estar entre ellas; sin esto no se puede fundar a ciegas.
+   */
+  knownCellIds: ReadonlySet<string>;
   now: number;
   marchSpeedBonus?: number;
 }): { success: true; plan: FoundationCaravanPlan } | { success: false; error: string } {
@@ -64,16 +96,29 @@ export function createFoundationCaravanPlan(input: {
   if (!isInsideWorld(input.target, MAP.RADIUS)) {
     return { success: false, error: "La casilla destino está fuera del mapa." };
   }
+  // Niebla primero: si el destino no es conocido, el mismo error genérico
+  // esté libre, ocupado o cerca de otra ciudad (sin oráculo de sondeo).
+  if (!input.knownCellIds.has(`${input.target.q},${input.target.r}`)) {
+    return { success: false, error: FOUNDATION_TARGET_UNAVAILABLE_ERROR };
+  }
   if (input.targetOccupied) {
     return { success: false, error: "La casilla destino ya tiene dueño." };
   }
-  for (const coord of input.existingCityCoords) {
-    if (hexDistance(coord, input.target) < EXPANSION.MIN_CITY_SEPARATION_HEX) {
-      return {
-        success: false,
-        error: `Demasiado cerca de otra ciudad: se exigen ${EXPANSION.MIN_CITY_SEPARATION_HEX} hexágonos de separación.`,
-      };
-    }
+  const tooCloseCoords = input.existingCityCoords.filter(
+    (coord) => hexDistance(coord, input.target) < EXPANSION.MIN_CITY_SEPARATION_HEX
+  );
+  if (tooCloseCoords.length > 0) {
+    // Solo se explica la cercanía si alguna ciudad en conflicto es conocida;
+    // una ciudad en la niebla no debe revelarse a través del error.
+    const anyKnownConflict = tooCloseCoords.some((coord) =>
+      input.knownCellIds.has(`${coord.q},${coord.r}`)
+    );
+    return {
+      success: false,
+      error: anyKnownConflict
+        ? `Demasiado cerca de otra ciudad: se exigen ${EXPANSION.MIN_CITY_SEPARATION_HEX} hexágonos de separación.`
+        : FOUNDATION_TARGET_UNAVAILABLE_ERROR,
+    };
   }
   const cityNumber = committed + 1;
   const costs = foundationCaravanCosts(cityNumber);

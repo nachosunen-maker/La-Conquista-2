@@ -91,7 +91,7 @@ export function runRound2EconomyTests(): Round2TestResult[] {
       details: `Intensiva: productividad ${intensive.productivityMultiplier}, felicidad ${intensive.happiness.after}, fatiga +${intensive.restFatigueDelta}; relajada: ${relaxed.productivityMultiplier}, ${relaxed.happiness.after}, ${relaxed.restFatigueDelta}`,
     },
     {
-      test: "Almacén (M-06): tope 10.000 + 2.000 por nivel de Mercado; el excedente del intervalo se pierde y las reservas previas no se destruyen",
+      test: "Almacén (M-06): tope 10.000 + 3.500 por nivel de Mercado [P0 2026-12-14]; el excedente del intervalo se pierde y las reservas previas no se destruyen",
       passed: storageCapacity(0) === STORAGE.BASE_CAPACITY && storageCapacity(2) === STORAGE.BASE_CAPACITY + 2 * STORAGE.CAPACITY_PER_MARKET_LEVEL &&
         storageCapacity(0, 1.1) === 11_000 &&
         nearCap.updatedResources.wood === 10_000 && nearCap.wastedByStorage.wood > 0 &&

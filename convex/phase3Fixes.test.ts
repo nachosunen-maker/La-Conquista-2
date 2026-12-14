@@ -122,7 +122,7 @@ describe("Fase 3 — Bloque A: Mapa mundial canónico de exactamente 30.301 celd
     expect(isInsideWorld({ q: 101, r: 0 }, MAP.RADIUS)).toBe(false);
   });
 
-  test("ensureWorld valida correspondencia real (no solo conteo), es idempotente y readWorld proyecta siempre 30.301 celdas", async () => {
+  test("expandWorld troceado valida correspondencia real (no solo conteo), es idempotente y readWorld proyecta siempre 30.301 celdas", async () => {
     const t = createTestBackend();
     const k = await foundKingdom(t, "map-a-user", "Reino Cartográfico");
 
@@ -158,18 +158,42 @@ describe("Fase 3 — Bloque A: Mapa mundial canónico de exactamente 30.301 celd
       expect(beforeIntegrity.outOfBoundsCellIds.sort()).toEqual(["101,0", "102,0"]);
     });
 
-    // ensureWorld / expandWorld NO debe conformarse con rows.length >= 30301: debe insertar las 2 faltantes
+    // expandWorld troceado NO debe conformarse con rows.length >= 30301:
+    // la cadena de lotes (auto-reprogramada con el scheduler) debe insertar
+    // las 2 faltantes sin tocar duplicados ni exteriores.
     const expand1: any = await t.mutation(internal.territories.expandWorld, {});
-    expect(expand1.added).toBe(2);
-    expect(expand1.canonicalCells).toBe(30301);
-    expect(expand1.missingCanonicalCells).toBe(0);
-    expect(expand1.isComplete).toBe(true);
-    expect(expand1.duplicateRecords).toBe(1);
-    expect(expand1.outOfBoundsRecords).toBe(2);
+    expect(expand1.done).toBe(false); // primer lote acotado, no una sola transacción
+    expect(expand1.scheduled).toBe(true);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.run(async (ctx) => {
+      const rows = await ctx.db.query("territories").collect();
+      const integrity = inspectWorldIntegrity(rows, MAP.RADIUS, MAP.WORLD_SEED);
+      expect(integrity.uniqueCanonicalPresent).toBe(30301);
+      expect(integrity.missingCellIds).toHaveLength(0);
+      expect(integrity.isComplete).toBe(true);
+      expect(integrity.duplicateCellIds).toEqual(["1,0"]);
+      expect(integrity.outOfBoundsCellIds.sort()).toEqual(["101,0", "102,0"]);
+    });
 
-    // Segunda ejecución: estrictamente idempotente (0 añadidas)
-    const expand2: any = await t.mutation(internal.territories.expandWorld, {});
-    expect(expand2.added).toBe(0);
+    // Segunda ejecución completa: estrictamente idempotente (0 añadidas en
+    // total, recorriendo los lotes a mano con los resumeArgs).
+    let resume: any = { scheduleNext: false, batchCells: 2000 };
+    let addedTotal = 0;
+    let lastBatch: any = null;
+    do {
+      lastBatch = await t.mutation(internal.territories.expandWorld, resume);
+      addedTotal += lastBatch.added;
+      resume = lastBatch.resumeArgs;
+    } while (resume);
+    expect(addedTotal).toBe(0);
+    expect(lastBatch.done).toBe(true);
+    expect(lastBatch.isComplete).toBe(true);
+    expect(lastBatch.isExact).toBe(false); // quedan el duplicado y las 2 exteriores
+    expect(lastBatch.duplicateRecords).toBe(1);
+    // "101,0"/"102,0" tienen q fuera de rango: no se cuentan en columnas,
+    // pero su existencia impide declarar el mundo exacto.
+    expect(lastBatch.outOfBoundsRecords).toBe(0);
+    expect(lastBatch.totalCells).toBeNull();
 
     // readWorld devuelve EXACTAMENTE 30.301 celdas canónicas únicas, sin duplicados ni exteriores
     await t.run(async (ctx) => {
@@ -198,7 +222,7 @@ describe("Fase 3 — Bloque A: Mapa mundial canónico de exactamente 30.301 celd
       expect(report.outOfBoundsCellIds).toHaveLength(0);
     });
     // Timeout amplio: siembra y verifica las 30.301 celdas reales en convex-test.
-  }, 60_000);
+  }, 180_000);
 });
 
 // ============================================================================

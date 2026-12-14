@@ -115,10 +115,13 @@ export function runExtendedEconomyTests(): ExtendedEconomyTestResult[] {
       passed: Math.abs(oneDay.dailyTaxIncome - expectedTaxBase * 0.1) < 1e-9 &&
         Math.abs(oneDay.taxesCollected - expectedTaxBase * 0.1) < 1e-6 &&
         Math.abs(oneDay.updatedResources.gold - (INITIAL_KINGDOM_CONFIG.resources.gold + expectedGoldMining + expectedTaxBase * 0.1)) < 1e-6 &&
-        taxProductivityPenalty(0.3) === 0 && Math.abs(taxProductivityPenalty(0.45) - 0.075) < 1e-9 && Math.abs(taxProductivityPenalty(0.6) - 0.15) < 1e-9 &&
-        Math.abs(highTax.productivityMultiplier - 0.85) < 1e-9 && Math.abs(extremeTax.productivityMultiplier - 0.85) < 1e-9 &&
-        taxHappinessPenaltyPerDay(0.1) === 0 && Math.abs(taxHappinessPenaltyPerDay(0.3) - 2) < 1e-9 &&
-        taxMoralePenalty(0.6) === 0 && Math.abs(taxMoralePenalty(1) - 10) < 1e-9,
+        // [P0 2026-12-14] Rampa de productividad 30 %→100 % hasta −95 % (antes topada en −15 % desde el 60 %).
+        taxProductivityPenalty(0.3) === 0 && Math.abs(taxProductivityPenalty(0.45) - 0.95 * (0.15 / 0.7)) < 1e-9 && Math.abs(taxProductivityPenalty(0.6) - 0.95 * (0.3 / 0.7)) < 1e-9 &&
+        Math.abs(taxProductivityPenalty(1) - 0.95) < 1e-9 &&
+        Math.abs(highTax.productivityMultiplier - (1 - 0.95 * (0.3 / 0.7))) < 1e-9 && Math.abs(extremeTax.productivityMultiplier - 0.05) < 1e-9 &&
+        extremeTax.dailyTaxIncome < oneDay.dailyTaxIncome &&
+        taxHappinessPenaltyPerDay(0.1) === 0 && Math.abs(taxHappinessPenaltyPerDay(0.3) - 3) < 1e-9 && Math.abs(taxHappinessPenaltyPerDay(1) - 13.5) < 1e-9 &&
+        taxMoralePenalty(0.6) === 0 && taxMoralePenalty(1) === 0,
       details: `Recaudación diaria ${oneDay.dailyTaxIncome.toFixed(2)} oro; productividad al 60 %: ${highTax.productivityMultiplier}; felicidad/día al 30 %: −${taxHappinessPenaltyPerDay(0.3)}; moral al 100 %: −${taxMoralePenalty(1)}`,
     },
     {
@@ -143,8 +146,8 @@ export function runExtendedEconomyTests(): ExtendedEconomyTestResult[] {
       details: `Día 1: ${starveDay1.starvation.secondsAfter}s acumulados; fase 2 productividad ${starvePhase2.productivityMultiplier}; fase 3 muertes ${starvePhase3.population.deaths} y deserción ${starvePhase3.militaryDesertion}; recuperado: ${recovered.starvation.secondsAfter}s`,
     },
     {
-      test: "Moral militar (P33, D-49): 70 de felicidad y ración normal dan 55; efectos de batalla caducan; peor caso 7,5",
-      passed: morale === 55 && moraleVictory === 63 && moraleWorst === 7.5 && oneDay.morale === 55,
+      test: "Moral militar (P33, D-49): 70 de felicidad y ración normal dan 55; efectos de batalla caducan; peor caso 17,5 (la moral ya cae vía felicidad, sin banda fiscal extra)",
+      passed: morale === 55 && moraleVictory === 63 && moraleWorst === 17.5 && oneDay.morale === 55,
       details: `Moral base ${morale}; con victoria vigente y ración abundante ${moraleVictory}; peor caso ${moraleWorst}`,
     },
     {

@@ -208,7 +208,10 @@ export default defineSchema({
     })
       .index("by_cell", ["cellId"])
       .index("by_owner", ["ownerKingdomId"])
-      .index("by_q_r", ["q", "r"]),
+      .index("by_q_r", ["q", "r"])
+      // [2026-12-14] Aditivo: capitales (isHome) sin collect() de las 30.301
+      // filas al comprobar la separación entre ciudades (caravans.ts).
+      .index("by_is_home", ["isHome"]),
 
     // Territorios explorados y visibilidad por reino (P22, P49)
     exploredTerritories: defineTable({

@@ -54,6 +54,7 @@ import { HomeScreen } from './components/HomeScreen';
 import { RecoveryCodeCard, describeAuthError } from './components/AccessPanel';
 import { ArmyPanel } from './components/ArmyPanel';
 import { UniversityPanel } from './components/UniversityPanel';
+import { ExpansionPanel } from './components/ExpansionPanel';
 import { ParliamentPanel } from './components/ParliamentPanel';
 import { MapPanel } from './components/MapPanel';
 import { MissionsPanel, MissionCelebrations } from './components/MissionsPanel';
@@ -1618,6 +1619,16 @@ function KingdomOverviewContent() {
       )}
       {activeTab === 'universidad' && (
         <UniversityPanel kingdomId={kingdom._id} isOwner={isOwner} buildingLabels={buildingLabels} buildingLevels={constructionState?.buildingLevels} />
+      )}
+      {activeTab === 'expansion' && (
+        <ExpansionPanel
+          kingdomId={kingdom._id}
+          isOwner={isOwner}
+          capitalName={kingdom.castleName}
+          homeTerritoryId={kingdom.homeTerritoryId ?? null}
+          onOpenUniversity={() => setActiveTab('universidad')}
+          onOpenMap={() => setActiveTab('mapa')}
+        />
       )}
       {activeTab === 'parlamento' && (
         <ParliamentPanel

@@ -381,19 +381,19 @@ describe("§2.3 — claimMissionReward: capacidad base, tech, civilización, com
     const resVik = await t.run(async (ctx) => ctx.db.query("resources").withIndex("by_kingdom", (q) => q.eq("kingdomId", kVik.kingdomId)).first());
     expect(resVik!.stone).toBe(11_000);
 
-    // 4. Combinación mercado nv1 (12.000) + todas techs de almacen (+55% = 1.55) + Vikingos (1.10) => floor(12000*1.55*1.10) = 20.460
+    // 4. Combinación mercado nv1 (13.500 [P0 2026-12-14]) + todas techs de almacen (+55% = 1.55) + Vikingos (1.10) => floor(13500*1.55*1.10) = 23.017
     const allStorageTechs = ["storage_1", "storage_2", "storage_3", "agri_6", "trade_1"];
     const expectedCap = effectiveKingdomStorageCapacity({
       marketLevel: 1,
       technologyMultiplier: computeTechnologyModifiers(allStorageTechs).storageCapacity,
       civilization: "vikingos",
     });
-    expect(expectedCap).toBe(20_460);
-    const kCombo = await prepareMissionPending(t, "m-combo", "vikingos", 1, allStorageTechs, { stone: 20_260, wood: 20_310 });
+    expect(expectedCap).toBe(23_017);
+    const kCombo = await prepareMissionPending(t, "m-combo", "vikingos", 1, allStorageTechs, { stone: 22_817, wood: 22_867 });
     await kCombo.asUser.mutation(api.missions.claimMissionReward, { kingdomId: kCombo.kingdomId, progressId: "s1_castillo2" });
     const resCombo = await t.run(async (ctx) => ctx.db.query("resources").withIndex("by_kingdom", (q) => q.eq("kingdomId", kCombo.kingdomId)).first());
-    expect(resCombo!.stone).toBe(20_460);
-    expect(resCombo!.wood).toBe(20_460);
+    expect(resCombo!.stone).toBe(23_017);
+    expect(resCombo!.wood).toBe(23_017);
 
     // 5. Inventario lleno en un recurso -> rechaza
     const kFull = await prepareMissionPending(t, "m-full", "romanos", 0, [], { stone: 10_000, wood: 10_000 });

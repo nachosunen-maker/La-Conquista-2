@@ -410,9 +410,9 @@ describe("Punto 5 — Escalado funcional real de todos los edificios en niveles 
       })
     );
     expect(simCappedByMercado1.dailyProduction.wood).toBe(96_000);
-    expect(simCappedByMercado1.storageCapacity).toBe(12_000);
-    expect(simCappedByMercado1.updatedResources.wood).toBe(12_000);
-    expect(simCappedByMercado1.wastedByStorage.wood).toBe(84_000);
+    expect(simCappedByMercado1.storageCapacity).toBe(13_500); // [P0 2026-12-14] 10.000 + 3.500×1
+    expect(simCappedByMercado1.updatedResources.wood).toBe(13_500);
+    expect(simCappedByMercado1.wastedByStorage.wood).toBe(82_500);
   });
 
   test("Cuartel (1..200): capacidad real de espías vía createSpyRecruitmentPlan, colas y desbloqueos militares", () => {
@@ -613,7 +613,7 @@ describe("Punto 5 — Escalado funcional real de todos los edificios en niveles 
       ).toBe(true);
 
       // 3. Mercado: almacenamiento continuo en simulateExtendedEconomy + comisión real en calculateExchange + sin oficio activo
-      const expectedStorage = 10_000 + 2_000 * level;
+      const expectedStorage = 10_000 + 3_500 * level; // [P0 2026-12-14] CAPACITY_PER_MARKET_LEVEL
       expect(storageCapacity(level, 1)).toBe(expectedStorage);
       const simStorage = simulateExtendedEconomy(
         makeEconomyInput({
@@ -945,7 +945,7 @@ describe("Punto 5 — Integración completa en backend Convex (199 -> 200 y rech
     expect(market!.feeInfo!.retentionFactor).toBeCloseTo(205 / 206, 8);
 
     const settled = await asUser.mutation(api.economy.settleKingdomEconomy, { kingdomId });
-    expect(settled.storageCapacity).toBe(410_000);
+    expect(settled.storageCapacity).toBe(710_000); // [P0 2026-12-14] Mercado 200: 10.000 + 3.500×200
 
     // Nivel 201 estrictamente rechazado para todos
     await expect(
