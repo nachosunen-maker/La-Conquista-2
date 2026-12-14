@@ -67,7 +67,8 @@ describe("Nuevos Horizontes I-IX (diseño 2026-12-14)", () => {
       const current = NUEVOS_HORIZONTES_TECHNOLOGIES[i];
       expect(current.technologyRequirements).toEqual([prev.id]);
       const total = (t: typeof current) => Object.values(t.costs).reduce((a, b) => a + b, 0);
-      expect(total(current) / total(prev)).toBeCloseTo(1.6, 1);
+      // x1,6 hasta el VI; x1,15 desde el VII [OPCIÓN B 2026-12-14].
+      expect(total(current) / total(prev)).toBeCloseTo(i + 1 >= 7 ? 1.15 : 1.6, 1);
       expect(current.expansionLevel).toBe(i + 1);
     }
   });
@@ -172,12 +173,15 @@ describe("No-filtración al bundle del frontend", () => {
 });
 
 describe("Caravana de fundación", () => {
-  test("coste primera 140.000 con el reparto aprobado y x1,5 por ciudad", () => {
+  test("coste primera 140.000 con el reparto aprobado, x1,5 hasta la 7.ª y x1,10 desde la 8.ª [OPCIÓN B]", () => {
     expect(foundationCaravanCosts(2)).toEqual(
       { gold: 40_000, wood: 30_000, stone: 30_000, iron: 15_000, food: 25_000 }
     );
     expect(Object.values(foundationCaravanCosts(2)).reduce((a, b) => a + b, 0)).toBe(140_000);
     expect(foundationCaravanCosts(3).gold).toBe(60_000);
+    expect(foundationCaravanCosts(7).gold).toBe(303_800);
+    expect(foundationCaravanCosts(8).gold).toBe(334_100);
+    expect(foundationCaravanCosts(10).gold).toBe(404_300);
   });
 
   const basePlan = {

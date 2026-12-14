@@ -4,8 +4,11 @@
  *
  * Matemática antes/después (detalle en balanceConfig.ts):
  * - Almacén máximo teórico: 902.000 (vikingos) / 813.850 (resto) → 1.562.000 /
- *   1.409.350. Coste máximo del catálogo: 1.073.700 de oro (Nuevos Horizontes IX),
- *   antes inalcanzable, ahora el 76 % de la capacidad de la peor civilización.
+ *   1.409.350. [OPCIÓN B 2026-12-14] Los últimos costes de Nuevos Horizontes
+ *   (x1,15 desde el VII) y caravanas (x1,10 desde la 8.ª) se aplanan para
+ *   caber en el almacén ALCANZABLE real (Mercado 60: 436.700): coste máximo
+ *   del catálogo 404.300 de oro (caravana de la 10.ª ciudad), 93 % del
+ *   alcanzable. La décima ciudad pasa de inalcanzable a carísima pero pagable.
  * - Impuesto: oro fiscal por unidad de base 100 % → 0,850 antes, 0,050 ahora;
  *   20 % → 0,200 y 30 % → 0,300 sin cambios. El 100 % ya no domina.
  * - Terreno: 100 bosques +1.500 % de madera → +100 % (tope por recurso).
@@ -86,11 +89,11 @@ describe("P0-3 Almacén vs costes endgame", () => {
       maxCost[resource] = Math.max(...catalog.map((entry) => entry.costs[resource]));
     }
     expect(maxCost).toEqual({
-      gold: 1_073_700, // Nuevos Horizontes IX
-      wood: 768_900, // caravana de la 10.ª ciudad
-      stone: 768_900,
-      iron: 384_400,
-      food: 640_700,
+      gold: 404_300, // caravana de la 10.ª ciudad [OPCIÓN B]
+      wood: 303_200,
+      stone: 303_200,
+      iron: 151_600,
+      food: 252_700,
     });
 
     for (const civilization of CIVILIZATIONS) {
@@ -113,15 +116,55 @@ describe("P0-3 Almacén vs costes endgame", () => {
     // las secretas se llega al tope +100 % (×2,00) y la pasiva vikinga multiplica ×1,10.
     expect(maxCapacityForCivilization("romanos")).toBe(1_409_350);
     expect(maxCapacityForCivilization("vikingos")).toBe(1_562_000);
-    // El coste máximo de oro queda al ~76 % / ~69 % respectivamente.
-    expect(1_073_700 / maxCapacityForCivilization("romanos")).toBeCloseTo(0.762, 3);
-    expect(1_073_700 / maxCapacityForCivilization("vikingos")).toBeCloseTo(0.687, 3);
+    // El coste máximo de oro (404.300) queda al ~29 % / ~26 % del teórico.
+    expect(404_300 / maxCapacityForCivilization("romanos")).toBeCloseTo(0.287, 3);
+    expect(404_300 / maxCapacityForCivilization("vikingos")).toBeCloseTo(0.259, 3);
   });
 
   test("la primera caravana (40.000 de oro) exige Mercado 9 sin tecnologías de almacén, no 15", () => {
     expect(foundationCaravanCosts(2).gold).toBe(40_000);
     expect(storageCapacity(8)).toBe(38_000);
     expect(storageCapacity(9)).toBe(41_500);
+  });
+
+  test("[OPCIÓN B] todo el catálogo cabe en el almacén ALCANZABLE real (Mercado 60: 436.700)", () => {
+    // Mercado máximo pagable: el 61 cuesta más madera de la que cabe en el 60.
+    // Capacidad alcanzable con todas las tecnologías de almacén (x1,985):
+    const reachable = effectiveKingdomStorageCapacity({
+      marketLevel: 60,
+      technologyMultiplier: 1.985,
+      civilization: "romanos",
+    });
+    expect(reachable).toBe(436_700);
+    for (const entry of fullCatalogCosts()) {
+      for (const resource of RESOURCES) {
+        expect(
+          entry.costs[resource],
+          `${entry.id} cuesta ${entry.costs[resource]} de ${resource} y el almacén alcanzable es ${reachable}`
+        ).toBeLessThanOrEqual(reachable);
+      }
+    }
+    // Costes exactos aplanados (oro): Nuevos Horizontes VII/VIII/IX y
+    // caravanas de la 8.ª/9.ª/10.ª ciudad.
+    const nh = TECHNOLOGIES.filter((t) => t.id.startsWith("nuevos_horizontes_"));
+    expect(nh.map((t) => t.costs.gold)).toEqual([
+      25_000, 40_000, 64_000, 102_400, 163_800, 262_100, 301_500, 346_700, 398_700,
+    ]);
+    expect([8, 9, 10].map((city) => foundationCaravanCosts(city).gold)).toEqual([
+      334_100, 367_500, 404_300,
+    ]);
+    // Crecimiento monótono y la décima ciudad sigue siendo el salto más caro.
+    const caravanTotals = Array.from({ length: 9 }, (_, i) =>
+      Object.values(foundationCaravanCosts(i + 2)).reduce((a, b) => a + b, 0)
+    );
+    for (let i = 1; i < caravanTotals.length; i++) {
+      expect(caravanTotals[i]).toBeGreaterThan(caravanTotals[i - 1]);
+    }
+    expect(caravanTotals[8]).toBe(Math.max(...caravanTotals));
+    const nhTotals = nh.map((t) => Object.values(t.costs).reduce((a, b) => a + b, 0));
+    for (let i = 1; i < nhTotals.length; i++) {
+      expect(nhTotals[i]).toBeGreaterThan(nhTotals[i - 1]);
+    }
   });
 });
 

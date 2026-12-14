@@ -567,6 +567,13 @@ export const SEASONS = {
  * × multiplicador de tecnologías (tope +100 %, TECH_EFFECT_CAPS.storageCapacity)
  * × pasiva de civilización (vikingos ×1,10).
  *
+ * [OPCIÓN B 2026-12-14] Los últimos costes de Nuevos Horizontes y caravanas
+ * se aplanan (ver EXPANSION) para caber en el almacén ALCANZABLE real:
+ * Mercado 60 (el 61 cuesta más madera de la que cabe) con todas las
+ * tecnologías = (10.000 + 3.500×60) × 1,985 = 436.700 por recurso.
+ * El coste máximo del catálogo pasa a ser la caravana de la 10.ª ciudad
+ * (404.300 de oro, 93 % del almacén alcanzable).
+ *
  * [REBALANCEO P0 2026-12-14] CAPACITY_PER_MARKET_LEVEL 2.000 → 3.500.
  * Antes, la capacidad máxima teórica (Mercado 200 + todas las tecnologías de
  * almacén) era 902.000 para vikingos y 813.850 para el resto, por debajo del
@@ -1297,7 +1304,11 @@ export const BASE_TECHNOLOGIES: readonly TechnologyBalance[] = [
  * [2026-12-14] Nuevos Horizontes I-IX: cada nivel desbloquea fundar una ciudad
  * más (capital = 1; nivel IX = 10 ciudades). Duraciones del diseño aprobado:
  * 12 h el nivel I y crecimiento ~x1,5 por nivel hasta 300 h. Coste nivel I:
- * 73.000 recursos con el reparto aprobado, crecimiento ~x1,6 por nivel.
+ * 73.000 recursos con el reparto aprobado, crecimiento x1,6 por nivel hasta
+ * el VI y x1,15 desde el VII [OPCIÓN B 2026-12-14, elegida por Nacho]: con
+ * x1,6 hasta el IX el oro (1.073.700) no cabía en el almacén alcanzable
+ * real (436.700, Mercado 60); aplanado, VII/VIII/IX cuestan
+ * 301.500/346.700/398.700 de oro y la décima ciudad es alcanzable.
  * Las reducciones de duración de investigaciones existentes se aplican igual
  * que al resto del árbol (computeResearchDuration).
  */
@@ -1308,8 +1319,21 @@ export const EXPANSION = {
   MIN_CITY_SEPARATION_HEX: 15,
   /** Coste de la primera caravana de fundación (140.000 recursos, reparto aprobado). */
   CARAVAN_BASE_COSTS: { gold: 40_000, wood: 30_000, stone: 30_000, iron: 15_000, food: 25_000 },
-  /** Crecimiento del coste de la caravana por ciudad adicional. */
+  /** Crecimiento del coste de la caravana por ciudad adicional (hasta la 7.ª). */
   CARAVAN_COST_GROWTH: 1.5,
+  /** [OPCIÓN B 2026-12-14] Desde la 8.ª ciudad el crecimiento se aplana a
+   * x1,10: con x1,5 la caravana de la 8.ª (455.600 de oro) ya no cabía en
+   * el almacén alcanzable (436.700). Oro resultante 8.ª/9.ª/10.ª:
+   * 334.100/367.500/404.300. */
+  CARAVAN_LATE_COST_GROWTH: 1.1,
+  /** Primera ciudad con crecimiento aplanado de caravana. */
+  CARAVAN_LATE_FROM_CITY: 8,
+  /** Crecimiento de coste de Nuevos Horizontes hasta el nivel VI. */
+  NUEVOS_HORIZONTES_COST_GROWTH: 1.6,
+  /** [OPCIÓN B] Crecimiento aplanado desde Nuevos Horizontes VII. */
+  NUEVOS_HORIZONTES_LATE_COST_GROWTH: 1.15,
+  /** Primer nivel de Nuevos Horizontes con crecimiento aplanado. */
+  NUEVOS_HORIZONTES_LATE_FROM_LEVEL: 7,
   /** La caravana es un carro cargado: más lenta que la infantería (multiplicador de marcha). */
   CARAVAN_MARCH_MULTIPLIER: 1.5,
   /** Reembolso si la caravana llega y la casilla ya no está libre. */
@@ -1320,8 +1344,7 @@ const NUEVOS_HORIZONTES_HOURS = [12, 18, 27, 40, 60, 90, 135, 200, 300] as const
 const NUEVOS_HORIZONTES_BASE_COSTS = { gold: 25_000, wood: 15_000, stone: 15_000, iron: 8_000, food: 10_000 } as const;
 const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"] as const;
 
-export function scaledCosts(base: Readonly<Record<string, number>>, growth: number, steps: number): ResourceCosts {
-  const factor = Math.pow(growth, steps);
+export function scaledCostsByFactor(base: Readonly<Record<string, number>>, factor: number): ResourceCosts {
   const round100 = (value: number) => Math.round((value * factor) / 100) * 100;
   return {
     gold: round100(base.gold ?? 0),
@@ -1332,6 +1355,21 @@ export function scaledCosts(base: Readonly<Record<string, number>>, growth: numb
   };
 }
 
+export function scaledCosts(base: Readonly<Record<string, number>>, growth: number, steps: number): ResourceCosts {
+  return scaledCostsByFactor(base, Math.pow(growth, steps));
+}
+
+/** Factor de coste de Nuevos Horizontes: x1,6 hasta el VI, x1,15 desde el VII. */
+export function nuevosHorizontesCostFactor(level: number): number {
+  const lateFrom = EXPANSION.NUEVOS_HORIZONTES_LATE_FROM_LEVEL;
+  const earlySteps = Math.min(level, lateFrom - 1) - 1;
+  const lateSteps = Math.max(0, level - lateFrom + 1);
+  return (
+    Math.pow(EXPANSION.NUEVOS_HORIZONTES_COST_GROWTH, earlySteps) *
+    Math.pow(EXPANSION.NUEVOS_HORIZONTES_LATE_COST_GROWTH, lateSteps)
+  );
+}
+
 export const NUEVOS_HORIZONTES_TECHNOLOGIES: readonly TechnologyBalance[] = ROMAN.map((roman, index) => {
   const level = index + 1;
   return {
@@ -1339,7 +1377,7 @@ export const NUEVOS_HORIZONTES_TECHNOLOGIES: readonly TechnologyBalance[] = ROMA
     name: `Nuevos Horizontes ${roman}`,
     branch: "expansion" as const,
     universityLevel: 8,
-    costs: scaledCosts(NUEVOS_HORIZONTES_BASE_COSTS, 1.6, index),
+    costs: scaledCostsByFactor(NUEVOS_HORIZONTES_BASE_COSTS, nuevosHorizontesCostFactor(level)),
     durationSeconds: NUEVOS_HORIZONTES_HOURS[index] * 3600,
     buildingRequirements: { castillo: 8 + index, universidad: 8 + Math.floor(index / 2) },
     technologyRequirements: index === 0 ? [] : [`nuevos_horizontes_${index}`],

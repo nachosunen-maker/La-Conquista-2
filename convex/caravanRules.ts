@@ -20,8 +20,14 @@ import { maxCitiesUnlocked } from "./technologyRules";
 
 /** Coste de la caravana que funda la ciudad número `cityNumber` (2 = primera nueva). */
 export function foundationCaravanCosts(cityNumber: number): ResourceCosts {
-  const steps = Math.max(0, Math.floor(cityNumber) - 2);
-  const factor = Math.pow(EXPANSION.CARAVAN_COST_GROWTH, steps);
+  const city = Math.max(2, Math.floor(cityNumber));
+  // x1,5 hasta la 7.ª ciudad; x1,10 desde la 8.ª [OPCIÓN B 2026-12-14],
+  // para que quepa en el almacén alcanzable real (436.700, Mercado 60).
+  const earlySteps = Math.min(city, EXPANSION.CARAVAN_LATE_FROM_CITY - 1) - 2;
+  const lateSteps = Math.max(0, city - EXPANSION.CARAVAN_LATE_FROM_CITY + 1);
+  const factor =
+    Math.pow(EXPANSION.CARAVAN_COST_GROWTH, earlySteps) *
+    Math.pow(EXPANSION.CARAVAN_LATE_COST_GROWTH, lateSteps);
   const round100 = (value: number) => Math.round((value * factor) / 100) * 100;
   const base = EXPANSION.CARAVAN_BASE_COSTS;
   return {
