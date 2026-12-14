@@ -31,7 +31,7 @@ import {
 import { TAXES, UNITS, WELLBEING, type ProductiveJob, type RestPolicy, type UnitType } from "./balanceConfig";
 import { isSpyUnitDoc } from "./armyRules";
 import { simulateExtendedEconomy, type ExtendedEconomyResult, type MoraleEffect } from "./economyExtended";
-import { computeTechnologyModifiers, type TechnologyModifiers } from "./technologyRules";
+import { computeTechnologyModifiers, type TechnologyModifiers } from "./technologyModifiers";
 
 export function isMatchingUserId(kingdomUserId: string, callerUserId: string): boolean {
   if (!kingdomUserId || !callerUserId) return false;

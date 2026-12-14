@@ -4,6 +4,7 @@
  */
 
 import {
+  BASE_TECHNOLOGIES,
   TECHNOLOGIES,
   RESEARCH,
   INITIAL_BUILDINGS,
@@ -17,6 +18,8 @@ import {
   computeTechnologyModifiers,
   computeResearchDuration,
   evaluateTechnologyStatus,
+  filterVisibleTechnologies,
+  FULL_TECHNOLOGIES,
   filterVisibleTechnologiesForCivilization,
   getVisibleTechnologyForCivilization,
   isTechnologyVisibleForCivilization,
@@ -352,11 +355,11 @@ export function runTechnologyTests(): TechnologyTestResult[] {
 
   // 12. Validación integral del catálogo tecnológico (Entrega 1 + Entrega 2)
   {
-    const ids = TECHNOLOGIES.map((t) => t.id);
+    const ids = FULL_TECHNOLOGIES.map((t) => t.id);
     const uniqueIds = ids.length === new Set(ids).size;
 
     let allPrereqsExist = true;
-    for (const tech of TECHNOLOGIES) {
+    for (const tech of FULL_TECHNOLOGIES) {
       for (const req of tech.technologyRequirements) {
         if (!TECHNOLOGY_CATALOG[req]) {
           allPrereqsExist = false;
@@ -382,12 +385,12 @@ export function runTechnologyTests(): TechnologyTestResult[] {
       visiting.delete(id);
       visited.add(id);
     }
-    for (const tech of TECHNOLOGIES) {
+    for (const tech of FULL_TECHNOLOGIES) {
       if (!visited.has(tech.id)) dfs(tech.id);
     }
 
     let univLevelValid = true;
-    for (const tech of TECHNOLOGIES) {
+    for (const tech of FULL_TECHNOLOGIES) {
       for (const req of tech.technologyRequirements) {
         const parent = TECHNOLOGY_CATALOG[req];
         if (parent && tech.universityLevel < parent.universityLevel) {
@@ -404,14 +407,14 @@ export function runTechnologyTests(): TechnologyTestResult[] {
       "foodConsumption", "woodProduction", "stoneProduction", "ironProduction", "goldProduction",
       "researchDuration", "constructionCost", "housingCapacity", "taxTolerance",
       "moraleBase", "unitEfficiencyInf", "unitEfficiencyArc", "unitEfficiencyCav", "unitEfficiencyAll", "unitEfficiencySiege", "mercenaryCost",
-      "woundedRate", "fatigueAccrual", "counterEspionage", "explorationSpeed", "espionageCost", "explorationCost",
+      "woundedRate", "fatigueAccrual", "counterEspionage", "explorationSpeed", "espionageCost", "explorationCost", "cityCapacity",
     ]);
-    const allEffectsKnown = TECHNOLOGIES.every((t) =>
+    const allEffectsKnown = FULL_TECHNOLOGIES.every((t) =>
       KNOWN_EFFECT_KEYS.has(t.effect.key) &&
       (t.secondaryEffects ?? []).every((sec) => KNOWN_EFFECT_KEYS.has(sec.key))
     );
 
-    const allIds = TECHNOLOGIES.map((t) => t.id);
+    const allIds = FULL_TECHNOLOGIES.map((t) => t.id);
     const maxModifiers = computeTechnologyModifiers(allIds);
     const capsRespected =
       maxModifiers.agricultureProduction <= 1 + TECH_EFFECT_CAPS.agricultureProduction + 1e-9 &&
@@ -451,10 +454,10 @@ export function runTechnologyTests(): TechnologyTestResult[] {
     const allValid = uniqueIds && allPrereqsExist && !hasCycle && univLevelValid && allEffectsKnown && capsRespected;
 
     results.push({
-      category: "VALIDACIÓN ÍNTEGRA DEL ÁRBOL (AMPLIACIÓN 191)",
-      test: "12. IDs únicos, previas existentes, sin ciclos, Univ >= previas, efectos conocidos y topes respetados (191 tecnologías)",
+      category: "VALIDACIÓN ÍNTEGRA DEL ÁRBOL (260 CON EXPANSIÓN Y SECRETAS)",
+      test: "12. IDs únicos, previas existentes, sin ciclos, Univ >= previas, efectos conocidos y topes respetados (260 tecnologías)",
       passed: allValid,
-      details: `Total tecnologías: ${TECHNOLOGIES.length} (135 base + 56 nuevas = 191). IDs únicos: ${uniqueIds}, Previas: ${allPrereqsExist}, Sin ciclos: ${!hasCycle}, Univ>=previas: ${univLevelValid}, Efectos conocidos: ${allEffectsKnown}, Topes respetados: ${capsRespected}`,
+      details: `Total tecnologías: ${FULL_TECHNOLOGIES.length} (191 base + 9 Nuevos Horizontes + 60 secretas = 260). IDs únicos: ${uniqueIds}, Previas: ${allPrereqsExist}, Sin ciclos: ${!hasCycle}, Univ>=previas: ${univLevelValid}, Efectos conocidos: ${allEffectsKnown}, Topes respetados: ${capsRespected}`,
     });
   }
 
@@ -691,7 +694,7 @@ export function runTechnologyTests(): TechnologyTestResult[] {
     const errors: string[] = [];
 
     for (const civ of civs) {
-      const civTechs = TECHNOLOGIES.filter((t) => t.branch === "civilizacion" && t.civilizationRequirement === civ);
+      const civTechs = BASE_TECHNOLOGIES.filter((t) => t.branch === "civilizacion" && t.civilizationRequirement === civ);
       if (civTechs.length !== 7) {
         all12Valid = false;
         errors.push(`${civ} tiene ${civTechs.length} nodos (esperado: 7)`);
@@ -826,12 +829,12 @@ export function runTechnologyTests(): TechnologyTestResult[] {
   // 27. (PASO 3.4) Con todo el árbol completado, NINGÚN efecto con tope en ninguna de las 12 civilizaciones supera su tope
   {
     const civs = ["ingleses", "romanos", "griegos", "vikingos", "bizantinos", "arabes", "mongoles", "chinos", "japoneses", "navajos", "aztecas", "masais"];
-    const genericTechs = TECHNOLOGIES.filter((t) => t.branch !== "civilizacion");
+    const genericTechs = BASE_TECHNOLOGIES.filter((t) => t.branch !== "civilizacion");
     let capsOk = true;
     const errors: string[] = [];
 
     for (const civ of civs) {
-      const civTechs = TECHNOLOGIES.filter((t) => t.branch === "civilizacion" && t.civilizationRequirement === civ);
+      const civTechs = BASE_TECHNOLOGIES.filter((t) => t.branch === "civilizacion" && t.civilizationRequirement === civ);
       const allTechs = [...genericTechs, ...civTechs];
       const sums: Record<string, number> = {};
 
@@ -888,7 +891,7 @@ export function runTechnologyTests(): TechnologyTestResult[] {
 
     results.push({
       category: "CALIBRACIÓN DE TOPES (12 CIVS × 114 TECHS)",
-      test: "27. Con todo el árbol completado (107 universales + 7 exclusivas), ningún efecto con tope en ninguna de las 12 civilizaciones desborda su tope",
+      test: "27. Con el árbol visible completado (107 universales + 7 exclusivas), ningún efecto con tope desborda su tope (las secretas se recortan por tope en modificadores)",
       passed: capsOk,
       details: capsOk ? "Cero desbordamientos en todos los modificadores con tope de las 12 civilizaciones" : `Superan tope: ${errors.join("; ")}`,
     });
@@ -963,19 +966,20 @@ export function runTechnologyTests(): TechnologyTestResult[] {
 
   // 30. Integridad estricta del catálogo ampliado (191 nodos; housingCapacity = 4 nodos universales +0.24)
   {
-    const housingNodes = TECHNOLOGIES.filter((t) => t.effect.key === "housingCapacity");
+    const housingNodes = BASE_TECHNOLOGIES.filter((t) => t.effect.key === "housingCapacity");
     const capNoTech = calculateResidentialCapacity([{ buildingType: "viviendas", level: 2 }], 0);
     const modHousing = computeTechnologyModifiers(["housing_1", "housing_2", "housing_3", "housing_4"]);
     const capWithBonus = calculateResidentialCapacity([{ buildingType: "viviendas", level: 2 }], modHousing.housingCapacityBonus);
     const passed =
-      TECHNOLOGIES.length === 191 &&
+      BASE_TECHNOLOGIES.length === 191 &&
+      FULL_TECHNOLOGIES.length === 260 &&
       housingNodes.length === 4 &&
       Math.abs(modHousing.housingCapacityBonus - 0.24) < 1e-9 &&
       capNoTech === 2000 &&
       capWithBonus === 2480;
     results.push({
-      category: "INTEGRIDAD DEL CATÁLOGO (AMPLIACIÓN 191)",
-      test: "30. Exactamente 191 tecnologías; housingCapacity tiene 4 nodos universales (+24 %) y escala capacidad residencial",
+      category: "INTEGRIDAD DEL CATÁLOGO (191 BASE + 69 NUEVAS)",
+      test: "30. Exactamente 191 tecnologías base (260 con expansión y secretas); housingCapacity tiene 4 nodos universales (+24 %) y escala capacidad residencial",
       passed,
       details: `Total: ${TECHNOLOGIES.length}, housingCapacity nodos: ${housingNodes.length}, bonus=${modHousing.housingCapacityBonus.toFixed(2)}, capacidad casas nv2 (0% vs +24%): ${capNoTech} vs ${capWithBonus}`,
     });
@@ -1312,23 +1316,23 @@ export function runTechnologyTests(): TechnologyTestResult[] {
     };
 
     const all12Pass = civs.every((civ) => {
-      const visible = filterVisibleTechnologiesForCivilization(TECHNOLOGIES, civ);
+      const visible = filterVisibleTechnologies(TECHNOLOGIES, civ, []);
       const alien = visible.filter((t) => t.civilizationRequirement && t.civilizationRequirement !== civ);
       const own = visible.filter((t) => t.civilizationRequirement === civ);
       const foreignProbe = civ === "griegos"
         ? isTechnologyVisibleForCivilization(syntheticForeignTech, civ)
         : !isTechnologyVisibleForCivilization(syntheticForeignTech, civ);
-      return visible.length === 114 && own.length === 7 && alien.length === 0 && foreignProbe;
+      return visible.length === 123 && own.length === 7 && alien.length === 0 && foreignProbe && !visible.some((t) => t.secret);
     });
 
-    const nullCivVisible = filterVisibleTechnologiesForCivilization(TECHNOLOGIES, null);
+    const nullCivVisible = filterVisibleTechnologies(TECHNOLOGIES, null, []);
     const individualBlocked = getVisibleTechnologyForCivilization("tech_civ_romanos", "japoneses") === null;
     const individualAllowed = getVisibleTechnologyForCivilization("tech_civ_romanos", "romanos")?.id === "tech_civ_romanos";
 
-    const passed = all12Pass && nullCivVisible.length === 107 && individualBlocked && individualAllowed;
+    const passed = all12Pass && nullCivVisible.length === 116 && individualBlocked && individualAllowed;
     results.push({
       category: "AISLAMIENTO ESTRICTO POR CIVILIZACIÓN (§5)",
-      test: "36. Todas las civilizaciones ven 107 generales + 7 propias = 114; rama distinta protegida; reino sin civ ve 107",
+      test: "36. Todas las civilizaciones ven 114 visibles + 9 Nuevos Horizontes = 123 sin secretas; rama distinta protegida; reino sin civ ve 116",
       passed,
       details: `12 civs ok=${all12Pass}, sin civ=${nullCivVisible.length}, consulta individual bloqueada=${individualBlocked}`,
     });

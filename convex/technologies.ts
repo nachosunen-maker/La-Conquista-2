@@ -18,15 +18,20 @@ import {
   computeTechnologyModifiers,
   createResearchPlan,
   evaluateTechnologyStatus,
+  expansionLevelCompleted,
+  FULL_TECHNOLOGIES,
+  filterVisibleTechnologies,
   getTechnology,
-  isTechnologyVisibleForCivilization,
+  isSecretTechnology,
+  isSecretTreeUnlocked,
+  maxCitiesUnlocked,
   normalizeTechnologyId,
   researchProgress,
   researchSlots,
   type ResearchQueueEntry,
 } from "./technologyRules";
 import { getCivilizationPassive } from "./civilizationRules";
-import { TECHNOLOGIES } from "./balanceConfig";
+
 import type { ResourceType } from "./economyCalculations";
 
 async function readProgress(ctx: { db: any }, kingdomId: Id<"kingdoms">) {
@@ -65,13 +70,25 @@ export const getTechnologies = query({
     const civPassive = getCivilizationPassive(kingdom.civilization);
     const civMultiplier = typeof civPassive.researchDurationMultiplier === "number" ? civPassive.researchDurationMultiplier : 1.0;
 
+    const secretUnlocked = isSecretTreeUnlocked(completedIds, kingdom.civilization);
     return {
       serverTimeMs,
+      // [2026-12-14] Solo se anuncia el endgame cuando ya está desbloqueado.
+      advancedResearchUnlocked: secretUnlocked,
+      expansion: {
+        nuevosHorizontesLevel: expansionLevelCompleted([...completedIds]),
+        maxCities: maxCitiesUnlocked([...completedIds]),
+      },
       writable: isKingdomOwner(kingdom.userId, identity?.subject),
       slots,
       slotsFree: Math.max(0, slots - researching.length),
       modifiers: techModifiers,
-      researching: researching.map((doc) => {
+      researching: researching
+        .filter((doc) => {
+          const tech = getTechnology(normalizeTechnologyId(doc.technologyId));
+          return secretUnlocked || !tech || !isSecretTechnology(tech);
+        })
+        .map((doc) => {
         const canonicalId = normalizeTechnologyId(doc.technologyId);
         return {
           ...doc,
@@ -85,8 +102,7 @@ export const getTechnologies = query({
             : null,
         };
       }),
-      catalog: TECHNOLOGIES
-        .filter((technology) => isTechnologyVisibleForCivilization(technology, kingdom.civilization))
+      catalog: filterVisibleTechnologies(FULL_TECHNOLOGIES, kingdom.civilization, completedIds)
         .map((technology) => {
           const evaluation = evaluateTechnologyStatus({
             technology,

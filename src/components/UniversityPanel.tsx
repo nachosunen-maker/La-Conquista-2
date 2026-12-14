@@ -80,7 +80,7 @@ interface TechnologiesState {
   }>;
 }
 
-const BRANCH_ORDER = ['economica', 'civil', 'militar', 'inteligencia', 'civilizacion'] as const;
+const BRANCH_ORDER = ['economica', 'civil', 'militar', 'inteligencia', 'civilizacion', 'expansion', 'secreta'] as const;
 
 const BRANCH_LABELS: Record<string, string> = {
   economica: 'Económica',
@@ -88,6 +88,8 @@ const BRANCH_LABELS: Record<string, string> = {
   militar: 'Militar',
   inteligencia: 'Inteligencia',
   civilizacion: 'Civilización',
+  expansion: 'Expansión',
+  secreta: 'Secretas',
 };
 
 const UNIVERSITY_TIER_LABELS: Record<number, string> = {

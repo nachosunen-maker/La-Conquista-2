@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { TECHNOLOGIES, UNITS, UNIT_TYPES, BUILDINGS, type UnitType } from "./balanceConfig";
+import { BASE_TECHNOLOGIES, NUEVOS_HORIZONTES_TECHNOLOGIES, TECHNOLOGIES, UNITS, UNIT_TYPES, BUILDINGS, type UnitType } from "./balanceConfig";
+import { SECRET_TECHNOLOGIES } from "./secretCatalog";
 import { createResearchPlan, TECHNOLOGY_CATALOG } from "./technologyRules";
 import { trainingDurationMs, createTrainingPlan, isSiegeUnit, getUnitCategory } from "./armyRules";
 import { civilizationTrainingDurationMultiplier, civilizationTrainingCostMultiplier, applyCivilizationTrainingDuration } from "./civilizationRules";
@@ -7,8 +8,12 @@ import { durationForTargetLevel, BUILDING_RULES } from "./buildingRules";
 import { applyFormation, emptyComposition } from "./battleRules";
 
 describe("Equilibrio Definitivo: Catálogo y Tiempos de Investigación", () => {
-  it("contiene todas las tecnologías del catálogo (191) y todas tienen duración positiva", () => {
-    expect(TECHNOLOGIES.length).toBe(191);
+  it("contiene todas las tecnologías del catálogo (191 base + 9 Nuevos Horizontes + 60 secretas = 260) y todas tienen duración positiva", () => {
+    expect(BASE_TECHNOLOGIES.length).toBe(191);
+    expect(NUEVOS_HORIZONTES_TECHNOLOGIES.length).toBe(9);
+    expect(SECRET_TECHNOLOGIES.length).toBe(60);
+    expect(TECHNOLOGIES.length).toBe(200);
+    expect(TECHNOLOGIES.length + SECRET_TECHNOLOGIES.length).toBe(260);
     for (const tech of TECHNOLOGIES) {
       expect(tech.durationSeconds).toBeGreaterThan(0);
       expect(Number.isFinite(tech.durationSeconds)).toBe(true);
@@ -67,8 +72,8 @@ describe("Equilibrio Definitivo: Catálogo y Tiempos de Investigación", () => {
   });
 
   it("estructura exactamente 56 tecnologías nuevas en niveles 6, 7 y 8 (20 universales + 36 exclusivas)", () => {
-    const universal = TECHNOLOGIES.filter((t) => !t.civilizationRequirement);
-    const tier68 = TECHNOLOGIES.filter((t) => t.universityLevel >= 6);
+    const universal = BASE_TECHNOLOGIES.filter((t) => !t.civilizationRequirement);
+    const tier68 = BASE_TECHNOLOGIES.filter((t) => t.universityLevel >= 6);
     const tier68Universal = tier68.filter((t) => !t.civilizationRequirement);
     const tier68Exclusive = tier68.filter((t) => Boolean(t.civilizationRequirement));
 

@@ -265,6 +265,42 @@ export default defineSchema({
       unitsRefundedAt: v.optional(v.number()),
     }).index("by_kingdom", ["kingdomId"]),
 
+    // [2026-12-14] Ciudades adicionales fundadas con caravana (la capital sigue en kingdoms/territories).
+    cities: defineTable({
+      kingdomId: v.id("kingdoms"),
+      name: v.string(),
+      cellId: v.string(),
+      q: v.number(),
+      r: v.number(),
+      foundedAt: v.number(),
+    })
+      .index("by_kingdom", ["kingdomId"])
+      .index("by_cell", ["cellId"]),
+
+    // [2026-12-14] Caravanas de fundación en ruta o resueltas.
+    foundationCaravans: defineTable({
+      kingdomId: v.id("kingdoms"),
+      cityNumber: v.number(),
+      cityName: v.string(),
+      originCellId: v.string(),
+      targetCellId: v.string(),
+      targetQ: v.number(),
+      targetR: v.number(),
+      distance: v.number(),
+      costs: v.object({
+        gold: v.number(),
+        wood: v.number(),
+        stone: v.number(),
+        iron: v.number(),
+        food: v.number(),
+      }),
+      startedAt: v.number(),
+      durationMs: v.number(),
+      completesAt: v.number(),
+      status: v.union(v.literal("en_ruta"), v.literal("fundada"), v.literal("fallida")),
+      resolvedAt: v.optional(v.number()),
+    }).index("by_kingdom", ["kingdomId"]),
+
     // Desafíos del Parlamento (Bloque E): máquina de estados server-authoritative (BLOQUE 9).
     challenges: defineTable({
       challengerKingdomId: v.id("kingdoms"),

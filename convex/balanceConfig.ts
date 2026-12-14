@@ -885,7 +885,7 @@ export const ACCOUNT = {
 // ============================================================================
 // 6. TECNOLOGÍAS (D-16 a D-21)
 // ============================================================================
-export type TechnologyBranch = "economica" | "civil" | "militar" | "inteligencia" | "civilizacion";
+export type TechnologyBranch = "economica" | "civil" | "militar" | "inteligencia" | "civilizacion" | "expansion" | "secreta";
 export type TechnologyEffectKey =
   | "agricultureProduction"
   | "miningProduction"
@@ -923,7 +923,8 @@ export type TechnologyEffectKey =
   | "explorationSpeed"
   | "unitEfficiencySiege"
   | "espionageCost"
-  | "explorationCost";
+  | "explorationCost"
+  | "cityCapacity";
 
 export interface TechnologyBalance {
   id: string;
@@ -936,6 +937,12 @@ export interface TechnologyBalance {
   buildingRequirements: Readonly<Record<string, number>>;
   technologyRequirements: readonly string[];
   civilizationRequirement?: string;
+  /** [2026-12-14] Investigación secreta de endgame: invisible hasta completar el árbol visible. */
+  secret?: boolean;
+  /** [2026-12-14] Sub-rama del árbol secreto (economia_profunda, guerra_total, civilizacion_avanzada, inteligencia_suprema, maravillas). */
+  secretBranch?: string;
+  /** [2026-12-14] Nivel de Nuevos Horizontes (1-9): ciudades totales desbloqueadas = nivel + 1. */
+  expansionLevel?: number;
   effect: { key: TechnologyEffectKey; value: number; description: string };
   secondaryEffects?: ReadonlyArray<{ key: TechnologyEffectKey; value: number }>;
 }
@@ -978,7 +985,8 @@ export const TECH_EFFECT_CAPS = {
 
 const DAY = TIME.SECONDS_PER_GAME_YEAR;
 /** [COMPLEMENTO §4, P62, ENTREGA 1 + 2] Catálogo tecnológico oficial con ramas universales y tecnologías únicas de civilización. */
-export const TECHNOLOGIES: readonly TechnologyBalance[] = [
+/** Árbol visible original (191: 107 genéricas + 84 de civilización). No renombrar IDs: hay progreso de jugadores guardado. */
+export const BASE_TECHNOLOGIES: readonly TechnologyBalance[] = [
   // --- RAMA ECONÓMICA Y AGRÍCOLA ---
   { id: "agri_1", name: "Rotación de cultivos", branch: "economica", universityLevel: 1, costs: { gold: 100, wood: 100, stone: 50, iron: 0, food: 0 }, durationSeconds: 30, buildingRequirements: {}, technologyRequirements: [], effect: { key: "agricultureProduction", value: 0.05, description: "+5 % producción agrícola" } },
   { id: "agri_2", name: "Arado de vertedera de hierro", branch: "economica", universityLevel: 2, costs: { gold: 200, wood: 150, stone: 100, iron: 50, food: 0 }, durationSeconds: 180, buildingRequirements: { granja: 2 }, technologyRequirements: ["agri_1"], effect: { key: "agricultureProduction", value: 0.08, description: "+8 % producción agrícola por labranza profunda" } },
@@ -1229,6 +1237,79 @@ export const TECHNOLOGIES: readonly TechnologyBalance[] = [
   { id: "tech_civ_masais_e", name: "Lanzas Ol-alem y escudos de búfalo", branch: "civilizacion", universityLevel: 7, costs: { gold: 3200, wood: 1100, stone: 1050, iron: 600, food: 0 }, durationSeconds: 1500, buildingRequirements: { castillo: 7, universidad: 7 }, technologyRequirements: ["tech_civ_masais_d"], civilizationRequirement: "masais", effect: { key: "unitEfficiencyInf", value: 0.07, description: "Eficacia de infantería +7 % y +8 % defensa militar" }, secondaryEffects: [{ key: "combatDefense", value: 0.08 }] },
   { id: "tech_civ_masais_f", name: "Incursiones veloces de la sabana", branch: "civilizacion", universityLevel: 8, costs: { gold: 4200, wood: 1400, stone: 1350, iron: 800, food: 0 }, durationSeconds: 1800, buildingRequirements: { castillo: 8, universidad: 8 }, technologyRequirements: ["tech_civ_masais_e"], civilizationRequirement: "masais", effect: { key: "marchSpeed", value: 0.12, description: "+12 % velocidad de marcha y +10 % ataque militar" }, secondaryEffects: [{ key: "combatAttack", value: 0.10 }] },
 ];
+// ============================================================================
+// 6b. EXPANSIÓN E INVESTIGACIONES SECRETAS (diseño aprobado 2026-12-14)
+// ============================================================================
+/**
+ * [2026-12-14] Nuevos Horizontes I-IX: cada nivel desbloquea fundar una ciudad
+ * más (capital = 1; nivel IX = 10 ciudades). Duraciones del diseño aprobado:
+ * 12 h el nivel I y crecimiento ~x1,5 por nivel hasta 300 h. Coste nivel I:
+ * 73.000 recursos con el reparto aprobado, crecimiento ~x1,6 por nivel.
+ * Las reducciones de duración de investigaciones existentes se aplican igual
+ * que al resto del árbol (computeResearchDuration).
+ */
+export const EXPANSION = {
+  /** Ciudades máximas por jugador (capital incluida). */
+  MAX_CITIES: 10,
+  /** Separación mínima (hexágonos) entre una ciudad nueva y cualquier ciudad existente. */
+  MIN_CITY_SEPARATION_HEX: 12,
+  /** Coste de la primera caravana de fundación (140.000 recursos, reparto aprobado). */
+  CARAVAN_BASE_COSTS: { gold: 40_000, wood: 30_000, stone: 30_000, iron: 15_000, food: 25_000 },
+  /** Crecimiento del coste de la caravana por ciudad adicional. */
+  CARAVAN_COST_GROWTH: 1.5,
+  /** La caravana es un carro cargado: más lenta que la infantería (multiplicador de marcha). */
+  CARAVAN_MARCH_MULTIPLIER: 1.5,
+  /** Reembolso si la caravana llega y la casilla ya no está libre. */
+  CARAVAN_FAILURE_REFUND_RATIO: 0.5,
+} as const;
+
+const NUEVOS_HORIZONTES_HOURS = [12, 18, 27, 40, 60, 90, 135, 200, 300] as const;
+const NUEVOS_HORIZONTES_BASE_COSTS = { gold: 25_000, wood: 15_000, stone: 15_000, iron: 8_000, food: 10_000 } as const;
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"] as const;
+
+export function scaledCosts(base: Readonly<Record<string, number>>, growth: number, steps: number): ResourceCosts {
+  const factor = Math.pow(growth, steps);
+  const round100 = (value: number) => Math.round((value * factor) / 100) * 100;
+  return {
+    gold: round100(base.gold ?? 0),
+    wood: round100(base.wood ?? 0),
+    stone: round100(base.stone ?? 0),
+    iron: round100(base.iron ?? 0),
+    food: round100(base.food ?? 0),
+  };
+}
+
+export const NUEVOS_HORIZONTES_TECHNOLOGIES: readonly TechnologyBalance[] = ROMAN.map((roman, index) => {
+  const level = index + 1;
+  return {
+    id: `nuevos_horizontes_${level}`,
+    name: `Nuevos Horizontes ${roman}`,
+    branch: "expansion" as const,
+    universityLevel: 8,
+    costs: scaledCosts(NUEVOS_HORIZONTES_BASE_COSTS, 1.6, index),
+    durationSeconds: NUEVOS_HORIZONTES_HOURS[index] * 3600,
+    buildingRequirements: { castillo: 8 + index, universidad: 8 + Math.floor(index / 2) },
+    technologyRequirements: index === 0 ? [] : [`nuevos_horizontes_${index}`],
+    expansionLevel: level,
+    effect: {
+      key: "cityCapacity" as const,
+      value: level + 1,
+      description: `Desbloquea fundar hasta ${level + 1} ciudades en total con caravanas de fundación`,
+    },
+  };
+});
+
+/**
+ * Catálogo visible: árbol original + Nuevos Horizontes.
+ * OJO: las 60 secretas viven en convex/secretCatalog.ts, que el frontend
+ * nunca importa; si estuvieran aquí, sus nombres viajarían en el bundle JS
+ * que descarga cualquier jugador y dejarían de ser secretas.
+ */
+export const TECHNOLOGIES: readonly TechnologyBalance[] = [
+  ...BASE_TECHNOLOGIES,
+  ...NUEVOS_HORIZONTES_TECHNOLOGIES,
+];
+
 // NOTA: form_1-7, forge_1, forge_6 aplazados y sin implementar (efectos formationEfficiency/equipmentWear inexistentes en el motor).
 
 

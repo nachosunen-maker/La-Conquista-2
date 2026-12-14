@@ -129,6 +129,13 @@ export const UNIT_IMAGES: Record<string, Record<string, string>> = {
 
 export const SPY_IMAGE = thumb('units', '0253_espia');
 
+/** [2026-12-14] Caravana de fundación: carrito con representante diplomático (concepto 0249). */
+export const FOUNDATION_CARAVAN_IMAGE = thumb('units', '0249_caravana_fundacion');
+
+export function foundationCaravanImage(): string {
+  return FOUNDATION_CARAVAN_IMAGE;
+}
+
 /** Mercenarios de la Taberna: id de tipo -> imagen. */
 export const MERCENARY_IMAGES: Record<string, string> = {
   mesnada_sueldo: thumb('units', '0264_merc_mesnada_sueldo'),
@@ -189,6 +196,7 @@ export function unitImage(
 ): string | null {
   if (!unitType) return null;
   if (unitType === 'espia') return SPY_IMAGE;
+  if (unitType === 'caravana_fundacion') return FOUNDATION_CARAVAN_IMAGE;
   if (options?.isMercenary && options.mercenaryTypeId) {
     return MERCENARY_IMAGES[options.mercenaryTypeId] ?? null;
   }

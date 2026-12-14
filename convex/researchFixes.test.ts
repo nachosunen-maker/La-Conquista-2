@@ -721,11 +721,11 @@ describe("§4 — Normalización de LEGACY_TECHNOLOGY_IDS y LEGACY_CIVILIZATION_
 // §5 AISLAMIENTO ESTRICTO DE INVESTIGACIONES POR CIVILIZACIÓN (12 CIVILIZACIONES)
 // ============================================================================
 describe("§5 — Aislamiento estricto por civilizationRequirement para las 12 civilizaciones y manipulación de cliente", () => {
-  test("cada una de las 12 civilizaciones ve 107 generales + 7 propias = 114 y nunca puede investigar ni consultar ajenas", async () => {
+  test("cada una de las 12 civilizaciones ve 107 generales + 7 propias + 9 Nuevos Horizontes = 123 (secretas ocultas) y nunca puede investigar ni consultar ajenas", async () => {
     const t = createTestBackend();
-    const generalCount = TECHNOLOGIES.filter((tech) => !tech.civilizationRequirement).length;
+    const generalCount = TECHNOLOGIES.filter((tech) => !tech.civilizationRequirement && !tech.secret && !tech.expansionLevel).length;
     expect(generalCount).toBe(107);
-    expect(TECHNOLOGIES.length).toBe(191);
+    expect(TECHNOLOGIES.length).toBe(200); // visible; +60 secretas solo-servidor
 
     const kOther = await foundKingdom(t, "u-iso-other", "Reino Romano Ajeno", "romanos");
     await seedBuildings(t, kOther.kingdomId, { castillo: 6, universidad: 5 });
@@ -737,7 +737,7 @@ describe("§5 — Aislamiento estricto por civilizationRequirement para las 12 c
       await asUser.mutation(api.economy.settleKingdomEconomy, { kingdomId });
 
       const res = await asUser.query(api.technologies.getTechnologies, { kingdomId });
-      expect(res.catalog).toHaveLength(114);
+      expect(res.catalog).toHaveLength(123);
 
       const ownExclusives = res.catalog.filter((c: any) => c.civilizationRequirement === civ.id);
       const foreignExclusives = res.catalog.filter(
@@ -759,7 +759,7 @@ describe("§5 — Aislamiento estricto por civilizationRequirement para las 12 c
       ).rejects.toThrow(/No autorizado/i);
     }
 
-    // Reino sin civilización asignada (0 exclusivas, solo 107 generales)
+    // Reino sin civilización asignada (0 exclusivas, 107 generales + 9 Nuevos Horizontes)
     const noCivKingdomId = await t.run(async (ctx) => {
       const kId = await ctx.db.insert("kingdoms", { userId: "u-nociv", name: "Reino Apátrida" });
       await ctx.db.insert("buildings", { kingdomId: kId, buildingType: "castillo", level: 2 });
@@ -768,7 +768,7 @@ describe("§5 — Aislamiento estricto por civilizationRequirement para las 12 c
     });
     const asNoCiv = t.withIdentity({ subject: "u-nociv", tokenIdentifier: "https://test.auth|u-nociv", issuer: "https://test.auth" });
     const noCivCatalog = await asNoCiv.query(api.technologies.getTechnologies, { kingdomId: noCivKingdomId });
-    expect(noCivCatalog.catalog).toHaveLength(107);
+    expect(noCivCatalog.catalog).toHaveLength(116);
     expect(noCivCatalog.catalog.every((c: any) => !c.civilizationRequirement)).toBe(true);
 
     // Consulta individual directa + tecnología exclusiva en rama distinta de "civilizacion"
@@ -1031,7 +1031,7 @@ describe("§7 — Ampliación de 56 tecnologías (191 totales), niveles 6–8, 3
     const initialCatalog = await asUser.query(api.technologies.getTechnologies, { kingdomId });
     expect(initialCatalog.slots).toBe(3);
     expect(initialCatalog.slotsFree).toBe(3);
-    expect(initialCatalog.catalog).toHaveLength(114);
+    expect(initialCatalog.catalog).toHaveLength(123);
 
     // Iniciar 3 tecnologías simultáneas en Universidad nivel 8 (mining_10 nv6, siege_1 nv6, tech_civ_romanos_d nv6)
     const r1 = await asUser.mutation(api.technologies.researchTechnology, { kingdomId, techType: "mining_10" });

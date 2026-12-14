@@ -40,7 +40,7 @@ import {
   type ProductiveJob,
   type RestPolicy,
 } from "./balanceConfig";
-import type { TechnologyModifiers } from "./technologyRules";
+import type { TechnologyModifiers } from "./technologyModifiers";
 import { getCivilizationPassive } from "./civilizationRules";
 
 export interface MoraleEffect {
