@@ -50,6 +50,7 @@ interface ParliamentState {
   parliamentLevel: number;
   requiredParliamentLevel: number;
   badgeCount: number;
+  hasMoreClosedChallenges?: boolean;
   windows: Record<string, number>;
   predefinedMessages: ReadonlyArray<{ id: string; text: string }>;
   honor: number;
@@ -176,9 +177,14 @@ export function ParliamentPanel(props: {
 }) {
   const { kingdomId, isOwner } = props;
   const convex = useConvex();
-  const parliament = useQuery(getParliamentQuery, kingdomId ? { kingdomId } : "skip") as ParliamentState | undefined;
+  // [Fase 4 eficiencia] Historial acotado: activos + últimos 20 cerrados,
+  // «cargar más» sube el límite de 20 en 20 (prefijo estable, sin duplicar).
+  const [closedLimit, setClosedLimit] = useState(20);
+  const [battlesLimit, setBattlesLimit] = useState(20);
+  const parliament = useQuery(getParliamentQuery, kingdomId ? { kingdomId, closedLimit } : "skip") as ParliamentState | undefined;
   const rivals = useQuery(listRivalsQuery, kingdomId ? { kingdomId } : "skip") as RivalsState | undefined;
-  const battles = useQuery(getBattlesQuery, kingdomId ? { kingdomId } : "skip") as BattleRecord[] | undefined;
+  const battlesState = useQuery(getBattlesQuery, kingdomId ? { kingdomId, limit: battlesLimit } : "skip") as { battles: BattleRecord[]; hasMoreBattles: boolean } | undefined;
+  const battles = battlesState?.battles;
   const leaderboard = useQuery(getLeaderboardQuery, kingdomId ? { kingdomId } : "skip") as LeaderboardState | undefined;
   const createChallenge = useMutation(createChallengeMutation);
   const acceptChallenge = useMutation(acceptChallengeMutation);
@@ -540,6 +546,13 @@ export function ParliamentPanel(props: {
             {outgoing.length ? outgoing.map(renderChallenge) : <p className="text-xs text-[#8e816d] italic bg-[#18140f] p-3 rounded border border-[#2b2419]">No has enviado desafíos.</p>}
           </div>
         </div>
+        {parliament.hasMoreClosedChallenges && (
+          <div className="flex justify-center pt-1">
+            <button type="button" className={primaryButton} onClick={() => setClosedLimit((n) => n + 20)}>
+              Cargar más desafíos anteriores
+            </button>
+          </div>
+        )}
         <p className="text-[10px] text-[#615545]">
           Todo combate entre jugadores pasa por el Parlamento y se resuelve en la fecha pactada. Hay 48 horas para responder: rechazar o dejar caducar cuesta el 2 % de cada recurso. Aceptar fija la batalla a 1, 3 o 7 días reales, congela el contingente 15 minutos antes y solo puede haber una batalla aceptada activa por reino.
         </p>
@@ -761,7 +774,16 @@ export function ParliamentPanel(props: {
         ) : battles.length === 0 ? (
           <p className="text-xs text-[#8e816d] italic bg-[#18140f] p-3 rounded border border-[#2b2419]">Todavía no se ha librado ninguna batalla.</p>
         ) : (
-          <div className="space-y-2">{battles.map(renderBattle)}</div>
+          <div className="space-y-2">
+            {battles.map(renderBattle)}
+            {battlesState?.hasMoreBattles && (
+              <div className="flex justify-center pt-1">
+                <button type="button" className={primaryButton} onClick={() => setBattlesLimit((n) => n + 20)}>
+                  Cargar más batallas anteriores
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </PanelSection>
     </div>

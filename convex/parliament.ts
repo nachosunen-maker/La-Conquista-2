@@ -129,11 +129,62 @@ function activeComposition(units: any[]): Composition {
   return composition;
 }
 
+
+// [Fase 4 eficiencia 2026-12-16] Historial acotado: activos siempre +
+// últimos N cerrados (decisión de Nacho: 20, con «cargar más» de 20 en 20).
+// La paginación es por límite creciente: el cliente pide 20, 40, 60… y el
+// servidor devuelve activos + los N cerrados más recientes por createdAt.
+// Sin cursor que invalidar: un desafío nuevo activo aparece solo (reactivo),
+// y cargar más nunca duplica ni salta porque el conjunto es prefijo estable
+// del historial ordenado por fecha de creación descendente.
+export const PARLIAMENT_HISTORY_PAGE = 20;
+const ACTIVE_CHALLENGE_STATUSES = ["PENDING", "ACCEPTED", "FROZEN"] as const;
+const CLOSED_CHALLENGE_STATUSES = ["REJECTED", "RESOLVED", "EXPIRED", "CANCELLED"] as const;
+
+function clampHistoryLimit(limit: number | undefined): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return PARLIAMENT_HISTORY_PAGE;
+  return Math.min(1000, Math.max(PARLIAMENT_HISTORY_PAGE, Math.floor(limit)));
+}
+
+/**
+ * Lee activos (todos) + hasta `closedLimit` cerrados recientes sin recoger
+ * el historial entero: por estado y dirección se toman closedLimit+1 vía
+ * índice compuesto y se fusiona. hasMoreClosed indica si queda historial.
+ */
+async function readParliamentChallenges(
+  ctx: QueryCtx,
+  kingdomId: Id<"kingdoms">,
+  closedLimit: number
+): Promise<{ challenges: ChallengeDoc[]; hasMoreClosed: boolean }> {
+  const byStatus = async (status: string, take: number | null) => {
+    const [outgoing, incoming] = await Promise.all([
+      take === null
+        ? ctx.db.query("challenges").withIndex("by_challenger_and_status", (q) => q.eq("challengerKingdomId", kingdomId).eq("status", status as ChallengeDoc["status"])).collect()
+        : ctx.db.query("challenges").withIndex("by_challenger_and_status", (q) => q.eq("challengerKingdomId", kingdomId).eq("status", status as ChallengeDoc["status"])).order("desc").take(take),
+      take === null
+        ? ctx.db.query("challenges").withIndex("by_target_and_status", (q) => q.eq("targetKingdomId", kingdomId).eq("status", status as ChallengeDoc["status"])).collect()
+        : ctx.db.query("challenges").withIndex("by_target_and_status", (q) => q.eq("targetKingdomId", kingdomId).eq("status", status as ChallengeDoc["status"])).order("desc").take(take),
+    ]);
+    return [...outgoing, ...incoming];
+  };
+  const [activeGroups, closedGroups] = await Promise.all([
+    Promise.all(ACTIVE_CHALLENGE_STATUSES.map((status) => byStatus(status, null))),
+    Promise.all(CLOSED_CHALLENGE_STATUSES.map((status) => byStatus(status, closedLimit + 1))),
+  ]);
+  const dedupe = (docs: ChallengeDoc[]) => [...new Map(docs.map((d) => [d._id, d])).values()];
+  const active = dedupe(activeGroups.flat());
+  const closedMerged = dedupe(closedGroups.flat()).sort((a, b) => b.createdAt - a.createdAt || b._creationTime - a._creationTime);
+  return {
+    challenges: [...active, ...closedMerged.slice(0, closedLimit)],
+    hasMoreClosed: closedMerged.length > closedLimit,
+  };
+}
+
 // ----------------------------------------------------------------------------
 // Consultas
 // ----------------------------------------------------------------------------
 export const getParliament = query({
-  args: { kingdomId: v.id("kingdoms") },
+  args: { kingdomId: v.id("kingdoms"), closedLimit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     const kingdom = await ctx.db.get(args.kingdomId);
@@ -142,8 +193,9 @@ export const getParliament = query({
     if (!isDemoRead && !isKingdomOwner(kingdom.userId, identity?.subject)) {
       throw new Error("No autorizado: solo puede consultar su propio reino.");
     }
-    const [challenges, buildingLevels] = await Promise.all([
-      readKingdomChallenges(ctx, args.kingdomId),
+    const closedLimit = clampHistoryLimit(args.closedLimit);
+    const [{ challenges, hasMoreClosed }, buildingLevels] = await Promise.all([
+      readParliamentChallenges(ctx, args.kingdomId, closedLimit),
       readBuildingLevels(ctx, args.kingdomId),
     ]);
     const otherIds = [...new Set(challenges.flatMap((c) => [c.challengerKingdomId, c.targetKingdomId]).filter((id) => id !== args.kingdomId))];
@@ -159,6 +211,9 @@ export const getParliament = query({
       requiredParliamentLevel: PARLIAMENT.REQUIRED_PARLIAMENT_LEVEL,
       /** [MAESTRA P58] Insignia del Parlamento: desafíos pendientes de gestionar. */
       badgeCount: pendingIncoming.length,
+      // [Fase 4] ¿Quedan desafíos cerrados anteriores por cargar?
+      hasMoreClosedChallenges: hasMoreClosed,
+      closedLimit,
       windows: PARLIAMENT.SCHEDULE_WINDOWS_MS,
       predefinedMessages: PREDEFINED_MESSAGES,
       honor: kingdom.honor ?? 0,
@@ -267,7 +322,7 @@ export const listRivals = query({
 });
 
 export const getBattles = query({
-  args: { kingdomId: v.id("kingdoms") },
+  args: { kingdomId: v.id("kingdoms"), limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     const kingdom = await ctx.db.get(args.kingdomId);
@@ -276,9 +331,13 @@ export const getBattles = query({
     if (!isDemoRead && !isKingdomOwner(kingdom.userId, identity?.subject)) {
       throw new Error("No autorizado: solo puede consultar su propio reino.");
     }
+    // [Fase 4 eficiencia] Todas las batallas de la tabla ya están resueltas
+    // (resolvedAt obligatorio): se devuelven las `limit` más recientes y
+    // hasMoreBattles para el «cargar más». Límite creciente como en desafíos.
+    const limit = clampHistoryLimit(args.limit);
     const [asAttacker, asDefender] = await Promise.all([
-      ctx.db.query("Battle").withIndex("by_attacker", (q) => q.eq("attackerKingdomId", args.kingdomId)).collect(),
-      ctx.db.query("Battle").withIndex("by_defender", (q) => q.eq("defenderKingdomId", args.kingdomId)).collect(),
+      ctx.db.query("Battle").withIndex("by_attacker", (q) => q.eq("attackerKingdomId", args.kingdomId)).order("desc").take(limit + 1),
+      ctx.db.query("Battle").withIndex("by_defender", (q) => q.eq("defenderKingdomId", args.kingdomId)).order("desc").take(limit + 1),
     ]);
     const seen = new Set<string>();
     const battles = [];
@@ -287,9 +346,14 @@ export const getBattles = query({
       seen.add(battle._id);
       battles.push(battle);
     }
-    return battles
-      .sort((a, b) => b.resolvedAt - a.resolvedAt)
-      .map((battle) => ({ ...battle, role: battle.attackerKingdomId === args.kingdomId ? "attacker" : "defender" }));
+    battles.sort((a, b) => b.resolvedAt - a.resolvedAt || b._creationTime - a._creationTime);
+    return {
+      battles: battles
+        .slice(0, limit)
+        .map((battle) => ({ ...battle, role: battle.attackerKingdomId === args.kingdomId ? "attacker" as const : "defender" as const })),
+      hasMoreBattles: battles.length > limit,
+      limit,
+    };
   },
 });
 

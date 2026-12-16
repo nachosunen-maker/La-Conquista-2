@@ -597,9 +597,11 @@ describe("Parlamento y batalla (Bloques E y F)", () => {
 
     vi.setSystemTime(accepted.scheduledAt + 1000);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const battles = await a.asUser.query(api.parliament.getBattles, { kingdomId: a.kingdomId });
-    expect(battles).toHaveLength(1);
-    const report = battles[0].report;
+    // [Fase 4] getBattles devuelve { battles, hasMoreBattles, limit }.
+    const battlesState = await a.asUser.query(api.parliament.getBattles, { kingdomId: a.kingdomId });
+    expect(battlesState.battles).toHaveLength(1);
+    expect(battlesState.hasMoreBattles).toBe(false);
+    const report = battlesState.battles[0].report;
     expect(["victoria", "derrota", "empate"]).toContain(report.outcome);
     expect(report.attacker.initial).toBe(600);
     expect(report.defender.initial).toBe(200);
