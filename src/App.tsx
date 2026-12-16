@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { useConvex, useQuery, useQuery_experimental, useMutation, useAction } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { 
@@ -52,13 +52,32 @@ import { TabNavigation, type MainTab } from './components/TabNavigation';
 import { FoundingWizard } from './components/FoundingWizard';
 import { HomeScreen } from './components/HomeScreen';
 import { RecoveryCodeCard, describeAuthError } from './components/AccessPanel';
-import { ArmyPanel } from './components/ArmyPanel';
-import { UniversityPanel } from './components/UniversityPanel';
-import { ExpansionPanel } from './components/ExpansionPanel';
-import { ParliamentPanel } from './components/ParliamentPanel';
-import { MapPanel } from './components/MapPanel';
-import { MissionsPanel, MissionCelebrations } from './components/MissionsPanel';
-import { MarketPanel } from './components/MarketPanel';
+/* Fase 3: paneles pesados con React.lazy (code-splitting). Solo se descargan
+   al abrir su pestaña/sección por primera vez; el montaje sigue siendo
+   condicional como antes. MissionCelebrations comparte módulo con
+   MissionsPanel, así que ambos comparten chunk: al estar siempre montado,
+   ese chunk se descarga al entrar al reino (y su suscripción
+   getMissionCelebrations sigue activa al montar, igual que antes).
+   React.memo: con props estables/memoizadas evitan re-renderizar cuando el
+   padre re-renderiza por datos de Convex. */
+const ArmyPanel = React.memo(React.lazy(() => import('./components/ArmyPanel').then((m) => ({ default: m.ArmyPanel }))));
+const UniversityPanel = React.memo(React.lazy(() => import('./components/UniversityPanel').then((m) => ({ default: m.UniversityPanel }))));
+const ExpansionPanel = React.memo(React.lazy(() => import('./components/ExpansionPanel').then((m) => ({ default: m.ExpansionPanel }))));
+const ParliamentPanel = React.memo(React.lazy(() => import('./components/ParliamentPanel').then((m) => ({ default: m.ParliamentPanel }))));
+const MapPanel = React.memo(React.lazy(() => import('./components/MapPanel').then((m) => ({ default: m.MapPanel }))));
+const MissionsPanel = React.memo(React.lazy(() => import('./components/MissionsPanel').then((m) => ({ default: m.MissionsPanel }))));
+const MissionCelebrations = React.memo(React.lazy(() => import('./components/MissionsPanel').then((m) => ({ default: m.MissionCelebrations }))));
+const MarketPanel = React.memo(React.lazy(() => import('./components/MarketPanel').then((m) => ({ default: m.MarketPanel }))));
+
+/** Fallback discreto al abrir un panel lazy por primera vez (estilo dorado del juego). */
+function PanelLoadingFallback() {
+  return (
+    <div className="bg-[#14110d] border border-[#2b2419] rounded-xl p-6 flex items-center justify-center gap-2.5" role="status" aria-live="polite">
+      <Loader2 className="w-4 h-4 text-[#d4af37] animate-spin" />
+      <span className="text-xs text-[#a69882] font-serif uppercase tracking-wider">Cargando…</span>
+    </div>
+  );
+}
 import { formatCosts, formatRequirements, normalizeErrorMessage, StatusMessages } from './components/shared';
 import { buildingImage, civilizationEmblem } from './gameImages';
 
@@ -394,8 +413,8 @@ function SessionControls() {
   const { isAuthenticated } = useConvexAuth();
   const { signOut } = useAuthActions();
   const viewer = useQuery(getViewerQuery) as { rulerName?: string | null; userId: string; subject: string } | null | undefined;
-  const kingdomData = useQuery(getKingdomFullQuery, isAuthenticated && viewer ? { userId: (viewer.userId ?? viewer.subject.split('|')[0]) } : "skip") as KingdomFullResponse | undefined | null;
-  const kingdom = kingdomData?.kingdom;
+  // Fase 3: aquí se pedía también getKingdomFull sin usar el resultado
+  // (duplicaba la suscripción del resumen del reino); eliminado.
   const [busy, setBusy] = useState(false);
   if (!isAuthenticated) return null;
   return (
@@ -779,442 +798,70 @@ function formatResourceRate(rate: number, unitSuffix: string = ''): { text: stri
   };
 }
 
+
 /* ==========================================================================
-   PANTALLA PRINCIPAL: RESUMEN DEL REINO (JUEGO DE ESTRATEGIA MEDIEVAL)
+   FASE 3 (fluidez percibida): reloj de 1 s aislado en componentes hoja.
+   El componente raíz (KingdomOverviewContent) ya no tiene tick: solo
+   re-renderizan cada segundo las secciones vivas de economía/proyección
+   y los progresos de construcción activos. Contadores y proyección se
+   siguen actualizando cada segundo igual que antes.
    ========================================================================== */
-function KingdomOverviewContent() {
-  const { isAuthenticated, isLoading } = useConvexAuth();
-  const { signOut } = useAuthActions();
-
-  // Consulta autoritativa OIDC de Convex en tiempo real
-  const viewer = useQuery(getViewerQuery);
-  const activeUserId = isAuthenticated && viewer ? (viewer.userId ?? viewer.subject.split('|')[0]) : null;
-
-  const [showTechnicalDetails, setShowTechnicalDetails] = useState<boolean>(false);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<MainTab>('aldea');
-  const [bootstrapBusy, setBootstrapBusy] = useState<string | null>(null);
-  const [bootstrapMessage, setBootstrapMessage] = useState<string | null>(null);
-
-  // Estados para proyección puramente local en el cliente (sin escrituras en BD)
+function useSecondTick(): number {
   const [clientTime, setClientTime] = useState<number>(() => Date.now());
-  const [selectedFoodTier, setSelectedFoodTier] = useState<ValidFoodTier>('normal');
-  const [showProjectionDetails, setShowProjectionDetails] = useState<boolean>(true);
-
-  // Reloj local del cliente: actualiza el tiempo de referencia periódicamente sin recrear suscripciones Convex
   useEffect(() => {
     const timer = setInterval(() => {
       setClientTime(Date.now());
     }, 1000);
     return () => clearInterval(timer);
   }, []);
+  return clientTime;
+}
 
-  // Consulta reactiva en tiempo real al backend remoto
-  const kingdomData = useQuery(
-    getKingdomFullQuery,
-    activeUserId ? { userId: activeUserId } : "skip"
-  ) as KingdomFullResponse | undefined | null;
+type ConstructionClockAnchor = { serverTimeMs: number; clientTimeMs: number } | null;
 
-  const kingdom = kingdomData?.kingdom;
-  const resources = kingdomData?.resources;
-  const population = kingdomData?.population;
-  const populationJobs = kingdomData?.populationJobs;
-  const armyUnits = kingdomData?.armyUnits;
-  const buildings = kingdomData?.buildings ?? [];
-  const constructionState = useQuery(
-    getConstructionStateQuery,
-    kingdom ? { kingdomId: kingdom._id as any } : "skip"
-  ) as ConstructionState | undefined;
-  const parliamentBadge = useQuery(
-    getParliamentBadgeQuery,
-    kingdom ? { kingdomId: kingdom._id as any } : "skip"
-  ) as { badgeCount: number } | undefined;
-  const outageCompStatus = useQuery(
-    getOutageCompensationStatusQuery,
-    isAuthenticated && viewer ? {} : "skip"
-  ) as OutageCompensationStatus | undefined;
+function useConstructionDisplayServerTime(
+  constructionClockAnchor: ConstructionClockAnchor,
+  constructionServerTimeMs: number | undefined
+): number {
+  const clientTime = useSecondTick();
+  return constructionClockAnchor
+    ? constructionClockAnchor.serverTimeMs + (clientTime - constructionClockAnchor.clientTimeMs)
+    : constructionServerTimeMs ?? clientTime;
+}
 
-  // Mutaciones autoritativas del Bloque B.8
-  const settleKingdomEconomy = useMutation(settleKingdomEconomyMutation);
-  const setKingdomFoodTier = useMutation(setKingdomFoodTierMutation);
-  const reassignPopulationJob = useMutation(reassignPopulationJobMutation);
-  const cancelConstruction = useMutation(cancelConstructionMutation);
-  const startConstruction = useMutation(startConstructionMutation);
-  const bootstrapInitialBuildings = useMutation(bootstrapInitialBuildingsMutation);
-  const ensureMyHomeTerritory = useMutation(ensureMyHomeTerritoryMutation);
-  const claimOutageCompensation = useMutation(claimOutageCompensationMutation);
+interface LiveEconomySectionsProps {
+  kingdom: KingdomDoc;
+  resources: ResourcesDoc | undefined;
+  population: PopulationDoc | null | undefined;
+  populationJobs: PopulationJob[] | undefined;
+  armyUnits: ArmyUnit[] | undefined;
+  buildings: BuildingRecord[];
+  selectedFoodTier: ValidFoodTier;
+  activeUserId: string | undefined;
+  isOwner: boolean;
+  lastSettlement: SettlementSummary | null;
+  settleError: string | null;
+  handleSettleEconomy: () => Promise<void>;
+  tierSaveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  tierErrorMessage: string | null;
+  handleFoodTierChange: (tier: ValidFoodTier) => Promise<void>;
+  restPolicySaving: boolean;
+  restPolicyError: string | null;
+  handleRestPolicyChange: (restPolicy: string) => Promise<void>;
+  showProjectionDetails: boolean;
+  setShowProjectionDetails: React.Dispatch<React.SetStateAction<boolean>>;
+  jobCapacities: ConstructionState['jobCapacities'];
+}
 
-  const [compBusy, setCompBusy] = useState(false);
-  const [compFeedback, setCompFeedback] = useState<string | null>(null);
-  const [compError, setCompError] = useState<string | null>(null);
-
-  const compAccountKey = isAuthenticated && viewer ? (viewer.userId ?? viewer.subject.split('|')[0]) : null;
-  useEffect(() => {
-    setCompBusy(false);
-    setCompFeedback(null);
-    setCompError(null);
-  }, [compAccountKey]);
-
-  const handleClaimOutageCompensation = async (targetKingdomId?: string) => {
-    if (compBusy) return;
-    setCompBusy(true);
-    setCompError(null);
-    setCompFeedback(null);
-    try {
-      const res: any = await claimOutageCompensation(
-        targetKingdomId ? { kingdomId: targetKingdomId as any } : {}
-      );
-      setCompFeedback(res?.message ?? 'Regalo único recibido.');
-    } catch (err) {
-      setCompError(normalizeErrorMessage(err));
-    } finally {
-      setCompBusy(false);
-    }
-  };
-
-  // Verificación estricta de titularidad en el servidor (P1)
-  const isOwner = Boolean(
-    isAuthenticated &&
-    viewer &&
-    kingdom &&
-    ((viewer.userId ?? viewer.subject.split('|')[0]) === kingdom.userId.split('|')[0])
-  );
-  const activeOwnerKey = isOwner && viewer && kingdom
-    ? `${viewer.subject}:${kingdom._id}`
-    : null;
-  const activeOwnerKeyRef = useRef<string | null>(activeOwnerKey);
-  activeOwnerKeyRef.current = activeOwnerKey;
-
-  useEffect(() => {
-    if (constructionState) {
-      setConstructionClockAnchor({
-        serverTimeMs: constructionState.serverTimeMs,
-        clientTimeMs: Date.now(),
-      });
-    }
-  }, [constructionState?.serverTimeMs]);
-
-  // Estados del selector persistente de régimen (P17 / B.8)
-  const [tierSaveStatus, setTierSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const [tierErrorMessage, setTierErrorMessage] = useState<string | null>(null);
-
-  // Estados de liquidación autoritativa en Convex
-  const [isSettling, setIsSettling] = useState<boolean>(false);
-  const [restPolicySaving, setRestPolicySaving] = useState<boolean>(false);
-  const [restPolicyError, setRestPolicyError] = useState<string | null>(null);
-  const setRestPolicy = useMutation(setRestPolicyMutation);
-  const [settleError, setSettleError] = useState<string | null>(null);
-  const [savingWorkerJob, setSavingWorkerJob] = useState<string | null>(null);
-  const [workerSaveError, setWorkerSaveError] = useState<string | null>(null);
-  const [workerSaveMessage, setWorkerSaveMessage] = useState<string | null>(null);
-  const [cancellingConstruction, setCancellingConstruction] = useState<string | null>(null);
-  const [confirmCancelConstruction, setConfirmCancelConstruction] = useState<ConstructionRecord | null>(null);
-  const [startingConstruction, setStartingConstruction] = useState<string | null>(null);
-  const [constructionError, setConstructionError] = useState<string | null>(null);
-  const [constructionMessage, setConstructionMessage] = useState<string | null>(null);
-  const [constructionClockAnchor, setConstructionClockAnchor] = useState<{
-    serverTimeMs: number;
-    clientTimeMs: number;
-  } | null>(null);
-  const [lastSettlement, setLastSettlement] = useState<SettlementSummary | null>(null);
-  const tierSavedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Control para liquidación automática en primer arranque sin bucles infinitos
-  const hasAutoSettledRef = useRef<Record<string, boolean>>({});
-
-  useEffect(() => {
-    setTierSaveStatus('idle');
-    setTierErrorMessage(null);
-    setSettleError(null);
-    setIsSettling(false);
-    setLastSettlement(null);
-    setSavingWorkerJob(null);
-    setWorkerSaveError(null);
-    setWorkerSaveMessage(null);
-    hasAutoSettledRef.current = {};
-    if (tierSavedTimeoutRef.current) clearTimeout(tierSavedTimeoutRef.current);
-    tierSavedTimeoutRef.current = null;
-  }, [activeOwnerKey]);
-
-  useEffect(() => () => {
-    if (tierSavedTimeoutRef.current) clearTimeout(tierSavedTimeoutRef.current);
-    if (refreshTimeoutRef.current) clearTimeout(refreshTimeoutRef.current);
-  }, []);
-
-  // Carga inicial del régimen desde kingdom.foodTier con fallback a 'normal' (Requisito 2 / Test 35)
-  useEffect(() => {
-    if (kingdom) {
-      const persistedTier = kingdom.foodTier;
-      if (persistedTier && (persistedTier === 'minima' || persistedTier === 'normal' || persistedTier === 'abundante' || persistedTier === 'excelente')) {
-        setSelectedFoodTier(persistedTier as ValidFoodTier);
-      } else {
-        setSelectedFoodTier('normal');
-      }
-    }
-  }, [kingdom?._id, kingdom?.foodTier]);
-
-  // Manejador del cambio de régimen alimentario con transición en servidor
-  const handleFoodTierChange = async (tier: ValidFoodTier) => {
-    if (tier === selectedFoodTier && tierSaveStatus !== 'error') return;
-
-    if (!isOwner) {
-      // Modo demo o visitante: modificación puramente local en memoria para explorar la proyección
-      setSelectedFoodTier(tier);
-      setTierSaveStatus('idle');
-      setTierErrorMessage(null);
-      return;
-    }
-
-    // Reino propio verificado: mutación persistente en Convex
-    const requestOwnerKey = activeOwnerKey;
-    setTierSaveStatus('saving');
-    setTierErrorMessage(null);
-    try {
-      const res = await setKingdomFoodTier({
-        kingdomId: kingdom!._id,
-        foodTier: tier,
-      });
-      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
-      if (res && res.success) {
-        setSelectedFoodTier(tier);
-        setTierSaveStatus('saved');
-        setTierErrorMessage(null);
-        if (tierSavedTimeoutRef.current) clearTimeout(tierSavedTimeoutRef.current);
-        tierSavedTimeoutRef.current = setTimeout(() => {
-          setTierSaveStatus(prev => prev === 'saved' ? 'idle' : prev);
-        }, 3000);
-      } else {
-        throw new Error((res as any)?.error || 'Fallo de respuesta al actualizar régimen.');
-      }
-    } catch (err: any) {
-      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
-      // Revertir selector al valor oficial confirmado por el servidor (Test 37)
-      const confirmedTier = (kingdom?.foodTier as ValidFoodTier) || 'normal';
-      setSelectedFoodTier(confirmedTier);
-      setTierSaveStatus('error');
-      setTierErrorMessage(err?.message || 'Error al persistir el régimen en el servidor Convex.');
-    }
-  };
-
-  // Manejador de liquidación autoritativa (Requisito 3)
-  // [M-04] Política de descanso del Castillo (P15, P55)
-  const handleRestPolicyChange = async (restPolicy: string) => {
-    if (!isOwner || !kingdom || restPolicy === (kingdom.restPolicy ?? 'normal')) return;
-    setRestPolicySaving(true);
-    setRestPolicyError(null);
-    try {
-      await setRestPolicy({ kingdomId: kingdom._id, restPolicy });
-    } catch (err: any) {
-      setRestPolicyError(err?.message || 'No se pudo cambiar la política de descanso.');
-    } finally {
-      setRestPolicySaving(false);
-    }
-  };
-
-  const handleSettleEconomy = async () => {
-    if (!isOwner || !kingdom) return;
-
-    const requestOwnerKey = activeOwnerKey;
-    setIsSettling(true);
-    setSettleError(null);
-    try {
-      const res = await settleKingdomEconomy({
-        kingdomId: kingdom._id,
-      });
-      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
-      if (res && res.success) {
-        setLastSettlement({
-          timestamp: res.lastUpdated || Date.now(),
-          foodDelta: res.foodDelta ?? 0,
-          foodResult: res.resources?.food ?? 0,
-          isStarving: Boolean(res.isStarving),
-          starvationSeconds: res.starvationSeconds ?? 0,
-          starvationPhase: res.starvationPhase ?? 0,
-          elapsedSeconds: res.elapsedSeconds ?? 0,
-          appliedTier: res.appliedFoodTier ?? selectedFoodTier,
-          dailyProduction: res.dailyProduction ?? null,
-          dailyFoodConsumption: res.dailyFoodConsumption ?? null,
-          dailyTaxIncome: res.dailyTaxIncome ?? null,
-          taxesCollected: res.taxesCollected ?? 0,
-          productivityMultiplier: res.productivityMultiplier ?? 1,
-          population: res.population ?? null,
-          happiness: typeof res.happiness === 'number' ? res.happiness : null,
-          militaryMorale: typeof res.militaryMorale === 'number' ? res.militaryMorale : null,
-          militaryDesertion: res.militaryDesertion ?? 0,
-          storageCapacity: typeof res.storageCapacity === 'number' ? res.storageCapacity : null,
-          wastedByStorage: res.wastedByStorage ?? null,
-          professions: res.professions ?? null,
-          glory: res.glory ?? null,
-          mercenaries: res.mercenaries ?? null,
-          restPolicy: res.restPolicy ?? 'normal',
-        });
-        setSettleError(null);
-      } else {
-        throw new Error((res as any)?.error || 'Error al procesar la liquidación en Convex.');
-      }
-    } catch (err: any) {
-      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
-      setSettleError(err?.message || 'Error de conexión o autorización al liquidar economía.');
-    } finally {
-      if (activeOwnerKeyRef.current === requestOwnerKey) setIsSettling(false);
-    }
-  };
-
-  const handleWorkerReassignment = async (
-    event: React.FormEvent<HTMLFormElement>,
-    jobType: string
-  ) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    if (!isOwner || !kingdom) return;
-
-    const rawAssignedCount = new FormData(form).get('assignedCount');
-    const assignedCount = typeof rawAssignedCount === 'string' ? Number(rawAssignedCount) : NaN;
-    if (!Number.isInteger(assignedCount) || assignedCount < 0) {
-      setWorkerSaveError('La asignación debe ser un entero no negativo.');
-      form.reset();
-      return;
-    }
-
-    const requestOwnerKey = activeOwnerKey;
-    setSavingWorkerJob(jobType);
-    setWorkerSaveError(null);
-    setWorkerSaveMessage(null);
-    try {
-      const result = await reassignPopulationJob({
-        kingdomId: kingdom._id,
-        jobType,
-        assignedCount,
-      });
-      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
-      if (!result?.success) {
-        throw new Error('El servidor no confirmó la reasignación.');
-      }
-      setWorkerSaveMessage(
-        `${result.assignedCount} asignados a ${jobLabels[jobType]?.label ?? jobType}; ${result.available} disponibles.`
-      );
-      form.reset();
-    } catch (err: unknown) {
-      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
-      setWorkerSaveError(
-        err instanceof Error ? err.message : 'Error de conexión o autorización al reasignar trabajadores.'
-      );
-      form.reset();
-    } finally {
-      if (activeOwnerKeyRef.current === requestOwnerKey) setSavingWorkerJob(null);
-    }
-  };
-
-  const handleConstructionCancellation = (construction: ConstructionRecord) => {
-    if (!isOwner || !kingdom) return;
-    setConstructionError(null);
-    setConfirmCancelConstruction(construction);
-  };
-
-  const handleCloseCancelDialog = () => {
-    if (cancellingConstruction !== null) return;
-    setConfirmCancelConstruction(null);
-  };
-
-  const handleConfirmCancellation = async () => {
-    if (!isOwner || !kingdom || !confirmCancelConstruction) return;
-    if (cancellingConstruction !== null) return;
-
-    const constructionToCancel = confirmCancelConstruction;
-    setCancellingConstruction(constructionToCancel._id);
-    setConstructionError(null);
-    setConstructionMessage(null);
-    try {
-      const result = await cancelConstruction({
-        kingdomId: kingdom._id,
-        constructionId: constructionToCancel._id,
-      });
-      if (result && (result as any).success === false) {
-        const rawErr = (result as any).error || "El servidor no confirmó la cancelación.";
-        console.debug("[cancelConstruction] Rechazado por validación:", rawErr);
-        setConstructionError(normalizeErrorMessage(rawErr));
-        return;
-      }
-      if (!result?.success) throw new Error("El servidor no confirmó la cancelación.");
-      setConstructionMessage(
-        `Construcción de ${constructionToCancel.buildingType ?? "edificio"} cancelada; se aplicó el reembolso confirmado por Convex.`
-      );
-      setConfirmCancelConstruction(null);
-    } catch (error) {
-      console.debug("[cancelConstruction] Excepción capturada:", error);
-      setConstructionError(normalizeErrorMessage(error));
-    } finally {
-      setCancellingConstruction(null);
-    }
-  };
-
-  const handleConstructionStart = async (buildingType: string) => {
-    if (!isOwner || !kingdom) return;
-    const requestOwnerKey = activeOwnerKey;
-    setStartingConstruction(buildingType);
-    setConstructionError(null);
-    setConstructionMessage(null);
-    try {
-      const result = await startConstruction({ kingdomId: kingdom._id, buildingType });
-      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
-      if (result && (result as any).success === false) {
-        const rawErr = (result as any).error || "No se pudo iniciar la construcción.";
-        console.debug("[startConstruction] Rechazado por validación:", rawErr);
-        setConstructionError(normalizeErrorMessage(rawErr));
-        return;
-      }
-      if (!result?.success && !result?.targetLevel) {
-        throw new Error("Convex no confirmó el inicio de construcción.");
-      }
-      setConstructionMessage(`${result.buildingType}, nivel ${result.targetLevel}, añadido a la cola del servidor.`);
-    } catch (error) {
-      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
-      console.debug("[startConstruction] Excepción capturada:", error);
-      setConstructionError(normalizeErrorMessage(error));
-    } finally {
-      if (activeOwnerKeyRef.current === requestOwnerKey) setStartingConstruction(null);
-    }
-  };
-
-  const handleBootstrapBuildings = async () => {
-    if (!isOwner || !kingdom) return;
-    setBootstrapBusy('buildings');
-    setBootstrapMessage(null);
-    try {
-      const result = await bootstrapInitialBuildings({ kingdomId: kingdom._id });
-      setBootstrapMessage(result.inserted
-        ? `Edificios fundacionales recibidos: ${Object.entries(result.levels).map(([type, level]) => `${type} ${level}`).join(', ')}.`
-        : 'El reino ya tenía edificios; no se añadió nada.');
-    } catch (error) {
-      setBootstrapMessage(error instanceof Error ? error.message : 'No se pudieron asignar los edificios fundacionales.');
-    } finally {
-      setBootstrapBusy(null);
-    }
-  };
-
-  const handleEnsureHomeTerritory = async () => {
-    if (!isOwner || !kingdom) return;
-    setBootstrapBusy('territory');
-    setBootstrapMessage(null);
-    try {
-      const result = await ensureMyHomeTerritory({ kingdomId: kingdom._id });
-      setBootstrapMessage(result.success ? `Territorio principal asignado en la celda ${result.homeTerritoryId}.` : 'No quedan celdas libres en el mapa.');
-    } catch (error) {
-      setBootstrapMessage(error instanceof Error ? error.message : 'No se pudo asignar el territorio principal.');
-    } finally {
-      setBootstrapBusy(null);
-    }
-  };
-
-  // Liquidación automática al cargar el reino propio por primera vez en la sesión (sin bucles)
-  useEffect(() => {
-    const settlementKey = activeOwnerKey;
-    if (isOwner && kingdom && settlementKey && !hasAutoSettledRef.current[settlementKey]) {
-      hasAutoSettledRef.current[settlementKey] = true;
-      handleSettleEconomy();
-    }
-  }, [isOwner, kingdom?._id, viewer?.subject]);
+function LiveEconomySections(props: LiveEconomySectionsProps) {
+  const {
+    kingdom, resources, population, populationJobs, armyUnits, buildings,
+    selectedFoodTier, activeUserId, isOwner, lastSettlement, settleError,
+    handleSettleEconomy, tierSaveStatus, tierErrorMessage, handleFoodTierChange,
+    restPolicySaving, restPolicyError, handleRestPolicyChange,
+    showProjectionDetails, setShowProjectionDetails, jobCapacities,
+  } = props;
+  const clientTime = useSecondTick();
 
   // Cálculo de la proyección analítica continua mediante el adaptador puro (solo lectura)
   // Se invoca incondicionalmente para cumplir con las Reglas de Hooks de React
@@ -1365,298 +1012,8 @@ function KingdomOverviewContent() {
     ];
   }, [resources, simulationResult, population?.starving, resourceRates]);
 
-  const constructionDisplayServerTime = constructionClockAnchor
-    ? constructionClockAnchor.serverTimeMs + (clientTime - constructionClockAnchor.clientTimeMs)
-    : constructionState?.serverTimeMs ?? clientTime;
-
-  const handleManualRefresh = () => {
-    setIsRefreshing(true);
-    if (refreshTimeoutRef.current) clearTimeout(refreshTimeoutRef.current);
-    refreshTimeoutRef.current = setTimeout(() => {
-      setIsRefreshing(false);
-    }, 600);
-  };
-
-  // 1. Si el usuario no está autenticado, mostrar pantalla de inicio / bienvenida (P4)
-  if (!isAuthenticated) {
-    return (
-      <HomeScreen />
-    );
-  }
-
-  // 2. Estado de carga inicial (consultando sesión o reino en Convex)
-  if (isLoading || viewer === undefined || (activeUserId && kingdomData === undefined)) {
-    return (
-      <div className="min-h-[500px] flex flex-col items-center justify-center p-8 text-center space-y-4">
-        <div className="w-12 h-12 rounded-full border-2 border-[#d4af37]/20 border-t-[#d4af37] animate-spin flex items-center justify-center">
-          <Crown className="w-5 h-5 text-[#d4af37]" />
-        </div>
-        <div className="space-y-1">
-          <h2 className="text-base font-serif font-semibold text-[#f4eedb]">Convocando los registros de la corona...</h2>
-          <p className="text-xs text-[#8e816d]">Recuperando estado autoritativo desde el backend de Convex</p>
-        </div>
-      </div>
-    );
-  }
-
-  // 3. Si el usuario autenticado aún no tiene un reino propio: código de recuperación (una vez) y asistente de fundación (P4-P9, paso 2)
-  if (!kingdom) {
-    return (
-      <RecoveryCodeGate>
-        <div className="space-y-4">
-          <div className="text-center text-xs text-[#8e816d]">
-            {viewer ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950/40 border border-emerald-800/40 text-emerald-400 font-serif">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Gobernante: {viewer.rulerName ?? viewer.name ?? 'sesión iniciada'}</span>
-              </span>
-            ) : (
-              <div className="max-w-md mx-auto space-y-3">
-                <div className="p-4 bg-amber-950/40 border-2 border-amber-600/40 rounded-xl text-amber-200 text-xs text-left shadow-lg">
-                  <div className="flex items-center gap-2 font-bold text-amber-300 text-sm mb-2">
-                    <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0" />
-                    <span>Sesión no validada por el servidor</span>
-                  </div>
-                  <p className="text-[11px] text-amber-300/90 leading-relaxed mb-4">
-                    Tu navegador tiene un token de sesión antiguo que el servidor ya no reconoce. Para fundar tu reino, <strong>debes cerrar sesión y volver a entrar</strong> con tu nombre de gobernante y contraseña.
-                  </p>
-                  <button
-                    onClick={() => signOut()}
-                    className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-amber-950 font-bold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-md"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    Cerrar sesión ahora
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-          {viewer && (
-            <div className="max-w-3xl mx-auto">
-              <OutageCompensationCard
-                status={outageCompStatus}
-                onClaim={handleClaimOutageCompensation}
-                busy={compBusy}
-                feedback={compFeedback}
-                error={compError}
-              />
-            </div>
-          )}
-          <FoundingWizard 
-            defaultMonarchName={viewer?.rulerName ?? ''} 
-            onFounded={() => setActiveTab('aldea')} 
-            disabled={!viewer}
-          />
-        </div>
-      </RecoveryCodeGate>
-    );
-  }
-
-  // Cálculos demográficos confirmados
-  const totalPop = population?.total ?? null;
-  const capacityPop = constructionState?.residentialCapacity ?? population?.capacity ?? null;
-  const availablePop = population?.available ?? null;
-  const isStarving = population?.starving;
-
-  // Cálculos de ejército confirmados
-  const totalTroops = armyUnits ? armyUnits.reduce((acc, u) => acc + (u.count || 0), 0) : null;
-  const totalAssignedWorkers = populationJobs?.reduce(
-    (total, job) => total + job.assignedCount,
-    0
-  ) ?? null;
-
-  // Etiquetas legibles de oficios
-  const jobCapacity = (job: string): string => {
-    const capacity = constructionState?.jobCapacities?.[job as keyof NonNullable<typeof constructionState.jobCapacities>];
-    return typeof capacity === 'number' ? `capacidad de edificios: ${capacity.toLocaleString('es-ES')}` : 'capacidad sin dato';
-  };
-  const jobLabels: Record<string, { label: string; color: string; desc: string }> = {
-    agriculture: { label: 'Agricultura', color: 'bg-emerald-500', desc: `2 alimentos por agricultor y día · ${jobCapacity('agriculture')}` },
-    wood: { label: 'Aserradero (madera)', color: 'bg-lime-700', desc: `1 madera por trabajador y día · ${jobCapacity('wood')}` },
-    stone: { label: 'Cantería (piedra)', color: 'bg-stone-500', desc: `0,75 piedra por trabajador y día · ${jobCapacity('stone')}` },
-    iron: { label: 'Minería de hierro', color: 'bg-amber-600', desc: `0,40 hierro por trabajador y día · ${jobCapacity('iron')}` },
-    gold: { label: 'Minería de oro', color: 'bg-yellow-500', desc: `0,20 oro por trabajador y día · ${jobCapacity('gold')}` },
-    medicine: { label: 'Medicina (Hospital militar)', color: 'bg-teal-500', desc: PROFESSION_EFFECTS.medicine.description },
-    religion: { label: 'Religión (Iglesia)', color: 'bg-indigo-400', desc: PROFESSION_EFFECTS.religion.description },
-    entertainment: { label: 'Circo y feria', color: 'bg-pink-500', desc: PROFESSION_EFFECTS.entertainment.description },
-    bakery: { label: 'Panadería', color: 'bg-orange-400', desc: PROFESSION_EFFECTS.bakery.description },
-    construction: { label: 'Construcción y obras', color: 'bg-amber-800', desc: PROFESSION_EFFECTS.construction.description },
-    mining: { label: 'Minería (heredado)', color: 'bg-neutral-500', desc: 'Oficio heredado sin efecto: reasigna a hierro, piedra u oro' },
-    military: { label: 'Guarnición (heredado)', color: 'bg-neutral-500', desc: 'Oficio heredado sin efecto: las tropas se entrenan en el Cuartel' },
-    scholars: { label: 'Eruditos (heredado)', color: 'bg-neutral-500', desc: 'Oficio heredado sin efecto: la investigación se hace en la Universidad' },
-  };
-  const persistedJobTypes = new Set((populationJobs ?? []).map(job => job.jobType.trim().toLowerCase()));
-  const visibleJobTypes = Object.keys(jobLabels).filter(jobType =>
-    !['mining', 'military', 'scholars'].includes(jobType) || persistedJobTypes.has(jobType)
-  );
-
-  // Etiquetas legibles de edificios (del catálogo servido)
-  const buildingLabels: Record<string, string> = Object.fromEntries(
-    Object.entries(constructionState?.catalog ?? {}).map(([type, rule]) => [type, rule.label])
-  );
-
-  // Etiquetas legibles de unidades militares
-  const unitLabels: Record<string, { label: string; icon: React.ReactNode; desc: string }> = {
-    infanteria: { label: 'Infantería Regular', icon: <Swords className="w-4 h-4 text-rose-400" />, desc: 'Tropas de línea cuerpo a cuerpo con escudo' },
-    caballeria: { label: 'Caballería de Choque', icon: <Target className="w-4 h-4 text-amber-400" />, desc: 'Jinetes rápidos con lanza y armadura' },
-    arqueria: { label: 'Cuerpo de Arquería', icon: <Shield className="w-4 h-4 text-emerald-400" />, desc: 'Tiradores de proyectiles para defensa y asedio' },
-    asedio: { label: 'Máquinas de Asedio', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Catapultas y arietes pesados' },
-  };
-
   return (
-    <div className="space-y-6">
-      {/* Indicador de estado de sesión / Demo */}
-
-      {/* ====================================================================
-          1. CABECERA HERÁLDICA DEL REINO (ESTRATEGIA MEDIEVAL)
-          ==================================================================== */}
-      <section className="bg-gradient-to-b from-[#19150f] to-[#12100c] border border-[#382f20] rounded-xl p-5 md:p-6 shadow-xl relative overflow-hidden">
-        {/* Adorno heráldico de fondo */}
-        <div className="absolute right-0 top-0 w-80 h-full opacity-5 pointer-events-none flex items-center justify-end pr-4">
-          <Castle className="w-72 h-72 text-[#d4af37]" />
-        </div>
-
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div className="flex items-start sm:items-center gap-4">
-            {civilizationEmblem(kingdom.civilization) ? (
-              <img
-                src={civilizationEmblem(kingdom.civilization) ?? undefined}
-                alt={`Emblema de ${CIVILIZATION_LABELS[kingdom.civilization] ?? kingdom.civilization}`}
-                className="w-14 h-14 object-cover rounded-lg border border-[#d4af37]/40 shadow-inner flex-shrink-0"
-                loading="lazy"
-                decoding="async"
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
-              />
-            ) : (
-              <div className="p-3 bg-[#241c12] border border-[#d4af37]/40 rounded-lg text-[#d4af37] shadow-inner flex-shrink-0">
-                <Crown className="w-8 h-8" />
-              </div>
-            )}
-            <div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#a3947e] font-serif uppercase tracking-widest mb-1">
-                <span>Civilización {CIVILIZATION_LABELS[kingdom.civilization] ?? kingdom.civilization ?? 'sin asignar'}</span>
-                <span aria-hidden="true" className="text-[#594d3c]">•</span>
-                <span className="text-[#d4af37] font-semibold">{kingdom.castleName}</span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-[#f7f2e4] font-serif tracking-wide drop-shadow-sm">
-                {kingdom.name}
-              </h1>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#8e816d] mt-1.5">
-                {kingdom.monarchName && (
-                  <span>Soberano: <strong className="text-[#e2d7c0] font-normal">{kingdom.monarchName}</strong></span>
-                )}
-                {kingdom.taxPolicy && (
-                  <>
-                    <span aria-hidden="true" className="text-[#453d30]">•</span>
-                    <span>Impuestos: <span className="text-[#c7beac] capitalize">{kingdom.taxPolicy}</span></span>
-                  </>
-                )}
-                {kingdomData?.season && (
-                  <>
-                    <span aria-hidden="true" className="text-[#453d30]">•</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Sun className="w-3 h-3 text-amber-300" />
-                      {kingdomData.season.label} ({Math.round(kingdomData.season.progress * 100)} %)
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Medidores de Estado: Felicidad y Moral */}
-          <div className="grid grid-cols-2 sm:flex sm:items-center gap-3 pt-3 md:pt-0 border-t md:border-t-0 border-[#262017]">
-            <div className="bg-[#16130e] border border-[#2d251a] rounded-lg px-3.5 py-2.5 flex items-center gap-3">
-              <div className="p-2 bg-emerald-950/50 rounded text-emerald-400">
-                <Heart className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-[10px] text-[#8e816d] uppercase tracking-wider block font-medium">Bienestar</span>
-                <span className="text-base font-bold text-emerald-400 font-serif">
-                  {typeof kingdom.happiness === 'number' ? `${kingdom.happiness}%` : 'No disponible'}
-                </span>
-              </div>
-            </div>
-            <div className="bg-[#16130e] border border-[#2d251a] rounded-lg px-3.5 py-2.5 flex items-center gap-3">
-              <div className="p-2 bg-rose-950/50 rounded text-rose-400">
-                <Shield className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-[10px] text-[#8e816d] uppercase tracking-wider block font-medium">Moral Marcial</span>
-                <span className="text-base font-bold text-rose-400 font-serif">
-                  {typeof kingdom.militaryMorale === 'number' ? `${kingdom.militaryMorale}%` : 'No disponible'}
-                </span>
-              </div>
-            </div>
-            <div className="bg-[#16130e] border border-[#2d251a] rounded-lg px-3.5 py-2.5 flex items-center gap-3">
-              <div className="p-2 bg-amber-950/50 rounded text-[#d4af37]">
-                <Award className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-[10px] text-[#8e816d] uppercase tracking-wider block font-medium">Honor</span>
-                <span className="text-base font-bold text-[#d4af37] font-serif">{(kingdom.honor ?? 0).toLocaleString('es-ES')}</span>
-              </div>
-            </div>
-            <div className="bg-[#16130e] border border-[#2d251a] rounded-lg px-3.5 py-2.5 flex items-center gap-3">
-              <div className="p-2 bg-sky-950/50 rounded text-sky-300">
-                <Scroll className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-[10px] text-[#8e816d] uppercase tracking-wider block font-medium">Gloria</span>
-                <span className="text-base font-bold text-sky-300 font-serif">{(kingdom.glory ?? 0).toLocaleString('es-ES', { maximumFractionDigits: 1 })}</span>
-                <span className="text-[10px] text-[#695d4c] block">decae 1/día · +1 moral por cada 10</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <TabNavigation active={activeTab} onChange={setActiveTab} parliamentBadge={parliamentBadge?.badgeCount ?? 0} />
-      <MissionCelebrations kingdomId={kingdom._id} enabled={isOwner} />
-
-      {activeTab === 'ejercito' && (
-        <ArmyPanel kingdomId={kingdom._id} isOwner={isOwner} buildingLabels={buildingLabels} />
-      )}
-      {activeTab === 'universidad' && (
-        <UniversityPanel kingdomId={kingdom._id} isOwner={isOwner} buildingLabels={buildingLabels} buildingLevels={constructionState?.buildingLevels} />
-      )}
-      {activeTab === 'expansion' && (
-        <ExpansionPanel
-          kingdomId={kingdom._id}
-          isOwner={isOwner}
-          capitalName={kingdom.castleName}
-          homeTerritoryId={kingdom.homeTerritoryId ?? null}
-          onOpenUniversity={() => setActiveTab('universidad')}
-          onOpenMap={() => setActiveTab('mapa')}
-        />
-      )}
-      {activeTab === 'parlamento' && (
-        <ParliamentPanel
-          kingdomId={kingdom._id}
-          isOwner={isOwner}
-          kingdomName={kingdom.name}
-          taxRate={typeof kingdom.taxRate === 'number' ? kingdom.taxRate : null}
-          lastDailyBonusAt={typeof kingdom.lastDailyBonusAt === 'number' ? kingdom.lastDailyBonusAt : null}
-          dailyBonusCooldownMs={DAILY_BONUS.COOLDOWN_MS}
-          dailyBonusHonor={DAILY_BONUS.HONOR}
-        />
-      )}
-      {activeTab === 'mapa' && (
-        <MapPanel kingdomId={kingdom._id} isOwner={isOwner} homeTerritoryId={kingdom.homeTerritoryId ?? null} />
-      )}
-
-      {activeTab === 'aldea' && (<>
-      {isOwner && (
-        <OutageCompensationCard
-          status={outageCompStatus}
-          kingdomId={kingdom._id}
-          onClaim={handleClaimOutageCompensation}
-          busy={compBusy}
-          feedback={compFeedback}
-          error={compError}
-        />
-      )}
-      <MissionsPanel kingdomId={kingdom._id} isOwner={isOwner} />
+    <>
       {/* ====================================================================
           2. PANEL DE RECURSOS DEL REINO (5 RECURSOS PRIMARIOS)
           ==================================================================== */}
@@ -2072,7 +1429,7 @@ function KingdomOverviewContent() {
                     </span>
                   </div>
                   <p className="text-[10px] text-[#635745]">
-                    {`${populationJobs?.find(j => j.jobType === 'agriculture')?.assignedCount ?? 0} agricultores asignados · capacidad de granjas: ${constructionState?.jobCapacities?.agriculture ?? 'sin dato'} (2 raciones/d por agricultor efectivo).`}
+                    {`${populationJobs?.find(j => j.jobType === 'agriculture')?.assignedCount ?? 0} agricultores asignados · capacidad de granjas: ${jobCapacities?.agriculture ?? 'sin dato'} (2 raciones/d por agricultor efectivo).`}
                   </p>
                 </div>
 
@@ -2132,23 +1489,940 @@ function KingdomOverviewContent() {
           </span>
         </div>
       </section>
+    </>
+  );
+}
+
+interface ActiveConstructionQueueProps {
+  constructionQueue: ConstructionRecord[];
+  buildingLabels: Record<string, string>;
+  civilization: string;
+  isOwner: boolean;
+  cancellingConstruction: string | null;
+  onCancelConstruction: (construction: ConstructionRecord) => void;
+  constructionClockAnchor: ConstructionClockAnchor;
+  constructionServerTimeMs: number | undefined;
+}
+
+function ActiveConstructionQueue(props: ActiveConstructionQueueProps) {
+  const {
+    constructionQueue, buildingLabels, civilization, isOwner,
+    cancellingConstruction, onCancelConstruction,
+  } = props;
+  const constructionDisplayServerTime = useConstructionDisplayServerTime(
+    props.constructionClockAnchor,
+    props.constructionServerTimeMs
+  );
+  return (
+          <div className="bg-[#19140e] border border-[#3d301f] rounded-xl p-4 space-y-3 shadow-inner">
+            <div className="flex items-center justify-between border-b border-[#2d2215] pb-2">
+              <span className="text-xs font-serif font-bold text-[#d4af37] uppercase tracking-wider flex items-center gap-2">
+                <Clock className="w-4 h-4" />
+                Obras Activas en la Cuadrilla ({constructionQueue.length}/2)
+              </span>
+              <span className="text-[10px] text-[#8e816d] font-mono">Reloj Autoritativo</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {constructionQueue.map((construction) => {
+                const timingAvailable = hasConstructionTiming(construction);
+                const progress = timingAvailable
+                  ? constructionProgress(construction, constructionDisplayServerTime)
+                  : null;
+                const remainingSeconds = timingAvailable
+                  ? Math.max(0, (construction.startedAt + construction.durationMs - constructionDisplayServerTime) / 1000)
+                  : null;
+                const notStarted = timingAvailable && construction.startedAt > constructionDisplayServerTime;
+                const progressLabel = progress === null ? 'En curso' : `${Math.floor(progress)}%`;
+                const label = buildingLabels[construction.buildingType ?? ''] ?? construction.buildingType ?? 'Edificio';
+
+                return (
+                  <div key={construction._id} className="bg-[#120f0b] border border-[#2b2215] rounded-lg p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-2 font-semibold text-[#f0e8d4]">
+                        {buildingImage(construction.buildingType, civilization) && (
+                          <img
+                            src={buildingImage(construction.buildingType, civilization) ?? undefined}
+                            alt={label}
+                            className="w-10 h-10 object-cover rounded border border-[#3d3221]"
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                          />
+                        )}
+                        {label} (Nivel {construction.targetLevel ?? '—'})
+                      </span>
+                      <span className="font-mono text-[#d4af37] font-bold">{progressLabel}</span>
+                    </div>
+                    <div className="w-full h-2 bg-[#0c0a07] rounded-full overflow-hidden border border-[#261f14]">
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-600 to-[#d4af37] transition-all duration-500 rounded-full"
+                        style={{ width: `${Math.min(100, Math.max(0, progress ?? 0))}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-[#8e816d]">
+                      <span>{notStarted ? 'Comienza en breve' : remainingSeconds !== null ? `Tiempo restante: ${formatSecondsDuration(remainingSeconds)}` : 'En proceso'}</span>
+                      {isOwner && !notStarted && progress !== null && progress < 100 && (
+                        <button
+                          type="button"
+                          onClick={() => onCancelConstruction(construction)}
+                          disabled={cancellingConstruction !== null}
+                          className="text-rose-300 hover:text-rose-200 underline text-[11px] cursor-pointer"
+                        >
+                          {cancellingConstruction === construction._id ? 'Cancelando…' : 'Cancelar (50% reembolso)'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+  );
+}
+
+interface BuildingConstructionProgressProps {
+  activeConstruction: ConstructionRecord;
+  isOwner: boolean;
+  cancellingConstruction: string | null;
+  onCancelConstruction: (construction: ConstructionRecord) => void;
+  constructionClockAnchor: ConstructionClockAnchor;
+  constructionServerTimeMs: number | undefined;
+}
+
+function BuildingConstructionProgress(props: BuildingConstructionProgressProps) {
+  const { activeConstruction, isOwner, cancellingConstruction, onCancelConstruction } = props;
+  const constructionDisplayServerTime = useConstructionDisplayServerTime(
+    props.constructionClockAnchor,
+    props.constructionServerTimeMs
+  );
+  return (
+                          <div className="pt-2 space-y-1.5 bg-[#0e0c09] p-2.5 rounded border border-[#2d2215]">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="text-[#d4af37] font-medium flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>Progreso de mejora a Nivel {activeConstruction.targetLevel}:</span>
+                              </span>
+                              <span className="font-mono text-amber-300 font-bold">
+                                {hasConstructionTiming(activeConstruction)
+                                  ? `${Math.floor(constructionProgress(activeConstruction, constructionDisplayServerTime) ?? 0)}%`
+                                  : 'En curso'}
+                              </span>
+                            </div>
+                            {hasConstructionTiming(activeConstruction) && (
+                              <div className="w-full h-2 bg-[#1a140e] rounded-full overflow-hidden border border-[#3b2d1c]">
+                                <div
+                                  className="h-full bg-gradient-to-r from-amber-600 to-[#d4af37] transition-all duration-500 rounded-full"
+                                  style={{
+                                    width: `${Math.min(100, Math.max(0, constructionProgress(activeConstruction, constructionDisplayServerTime) ?? 0))}%`,
+                                  }}
+                                />
+                              </div>
+                            )}
+                            <div className="flex items-center justify-between text-[10px] text-[#8e816d] pt-0.5">
+                              <span>
+                                {hasConstructionTiming(activeConstruction)
+                                  ? `Tiempo restante: ${formatSecondsDuration(Math.max(0, (activeConstruction.startedAt + activeConstruction.durationMs - constructionDisplayServerTime) / 1000))}`
+                                  : 'Calculando tiempo...'}
+                              </span>
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  onClick={() => onCancelConstruction(activeConstruction)}
+                                  disabled={cancellingConstruction !== null}
+                                  className="text-rose-400 hover:text-rose-300 underline font-medium cursor-pointer"
+                                >
+                                  {cancellingConstruction === activeConstruction._id ? 'Cancelando…' : 'Cancelar obra (reembolso 50%)'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+  );
+}
+
+/* ==========================================================================
+   PANTALLA PRINCIPAL: RESUMEN DEL REINO (JUEGO DE ESTRATEGIA MEDIEVAL)
+   ========================================================================== */
+function KingdomOverviewContent() {
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const { signOut } = useAuthActions();
+
+  // Consulta autoritativa OIDC de Convex en tiempo real
+  const viewer = useQuery(getViewerQuery);
+  const activeUserId = isAuthenticated && viewer ? (viewer.userId ?? viewer.subject.split('|')[0]) : null;
+
+  const [showTechnicalDetails, setShowTechnicalDetails] = useState<boolean>(false);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<MainTab>('aldea');
+  const [bootstrapBusy, setBootstrapBusy] = useState<string | null>(null);
+  const [bootstrapMessage, setBootstrapMessage] = useState<string | null>(null);
+
+  // Estados para proyección puramente local en el cliente (sin escrituras en BD)
+  // Fase 3: sin reloj en la raíz; el tick de 1 s vive en los componentes
+  // hoja (LiveEconomySections / ActiveConstructionQueue /
+  // BuildingConstructionProgress), así el resto no re-renderiza cada segundo.
+  const [selectedFoodTier, setSelectedFoodTier] = useState<ValidFoodTier>('normal');
+  const [showProjectionDetails, setShowProjectionDetails] = useState<boolean>(true);
+
+  // Consulta reactiva en tiempo real al backend remoto
+  const kingdomData = useQuery(
+    getKingdomFullQuery,
+    activeUserId ? { userId: activeUserId } : "skip"
+  ) as KingdomFullResponse | undefined | null;
+
+  const kingdom = kingdomData?.kingdom;
+  const resources = kingdomData?.resources;
+  const population = kingdomData?.population;
+  const populationJobs = kingdomData?.populationJobs;
+  const armyUnits = kingdomData?.armyUnits;
+  const buildings = kingdomData?.buildings ?? [];
+  const constructionState = useQuery(
+    getConstructionStateQuery,
+    kingdom ? { kingdomId: kingdom._id as any } : "skip"
+  ) as ConstructionState | undefined;
+  const parliamentBadge = useQuery(
+    getParliamentBadgeQuery,
+    kingdom ? { kingdomId: kingdom._id as any } : "skip"
+  ) as { badgeCount: number } | undefined;
+  const outageCompStatus = useQuery(
+    getOutageCompensationStatusQuery,
+    isAuthenticated && viewer ? {} : "skip"
+  ) as OutageCompensationStatus | undefined;
+
+  // Mutaciones autoritativas del Bloque B.8
+  const settleKingdomEconomy = useMutation(settleKingdomEconomyMutation);
+  const setKingdomFoodTier = useMutation(setKingdomFoodTierMutation);
+  const reassignPopulationJob = useMutation(reassignPopulationJobMutation);
+  const cancelConstruction = useMutation(cancelConstructionMutation);
+  const startConstruction = useMutation(startConstructionMutation);
+  const bootstrapInitialBuildings = useMutation(bootstrapInitialBuildingsMutation);
+  const ensureMyHomeTerritory = useMutation(ensureMyHomeTerritoryMutation);
+  const claimOutageCompensation = useMutation(claimOutageCompensationMutation);
+
+  const [compBusy, setCompBusy] = useState(false);
+  const [compFeedback, setCompFeedback] = useState<string | null>(null);
+  const [compError, setCompError] = useState<string | null>(null);
+
+  const compAccountKey = isAuthenticated && viewer ? (viewer.userId ?? viewer.subject.split('|')[0]) : null;
+  useEffect(() => {
+    setCompBusy(false);
+    setCompFeedback(null);
+    setCompError(null);
+  }, [compAccountKey]);
+
+  const handleClaimOutageCompensation = async (targetKingdomId?: string) => {
+    if (compBusy) return;
+    setCompBusy(true);
+    setCompError(null);
+    setCompFeedback(null);
+    try {
+      const res: any = await claimOutageCompensation(
+        targetKingdomId ? { kingdomId: targetKingdomId as any } : {}
+      );
+      setCompFeedback(res?.message ?? 'Regalo único recibido.');
+    } catch (err) {
+      setCompError(normalizeErrorMessage(err));
+    } finally {
+      setCompBusy(false);
+    }
+  };
+
+  // Verificación estricta de titularidad en el servidor (P1)
+  const isOwner = Boolean(
+    isAuthenticated &&
+    viewer &&
+    kingdom &&
+    ((viewer.userId ?? viewer.subject.split('|')[0]) === kingdom.userId.split('|')[0])
+  );
+  const activeOwnerKey = isOwner && viewer && kingdom
+    ? `${viewer.subject}:${kingdom._id}`
+    : null;
+  const activeOwnerKeyRef = useRef<string | null>(activeOwnerKey);
+  activeOwnerKeyRef.current = activeOwnerKey;
+
+  useEffect(() => {
+    if (constructionState) {
+      setConstructionClockAnchor({
+        serverTimeMs: constructionState.serverTimeMs,
+        clientTimeMs: Date.now(),
+      });
+    }
+  }, [constructionState?.serverTimeMs]);
+
+  // Estados del selector persistente de régimen (P17 / B.8)
+  const [tierSaveStatus, setTierSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [tierErrorMessage, setTierErrorMessage] = useState<string | null>(null);
+
+  // Estados de liquidación autoritativa en Convex
+  const [isSettling, setIsSettling] = useState<boolean>(false);
+  const [restPolicySaving, setRestPolicySaving] = useState<boolean>(false);
+  const [restPolicyError, setRestPolicyError] = useState<string | null>(null);
+  const setRestPolicy = useMutation(setRestPolicyMutation);
+  const [settleError, setSettleError] = useState<string | null>(null);
+  const [savingWorkerJob, setSavingWorkerJob] = useState<string | null>(null);
+  const [workerSaveError, setWorkerSaveError] = useState<string | null>(null);
+  const [workerSaveMessage, setWorkerSaveMessage] = useState<string | null>(null);
+  const [cancellingConstruction, setCancellingConstruction] = useState<string | null>(null);
+  const [confirmCancelConstruction, setConfirmCancelConstruction] = useState<ConstructionRecord | null>(null);
+  const [startingConstruction, setStartingConstruction] = useState<string | null>(null);
+  const [constructionError, setConstructionError] = useState<string | null>(null);
+  const [constructionMessage, setConstructionMessage] = useState<string | null>(null);
+  const [constructionClockAnchor, setConstructionClockAnchor] = useState<{
+    serverTimeMs: number;
+    clientTimeMs: number;
+  } | null>(null);
+  const [lastSettlement, setLastSettlement] = useState<SettlementSummary | null>(null);
+  const tierSavedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Control para liquidación automática en primer arranque sin bucles infinitos
+  const hasAutoSettledRef = useRef<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setTierSaveStatus('idle');
+    setTierErrorMessage(null);
+    setSettleError(null);
+    setIsSettling(false);
+    setLastSettlement(null);
+    setSavingWorkerJob(null);
+    setWorkerSaveError(null);
+    setWorkerSaveMessage(null);
+    hasAutoSettledRef.current = {};
+    if (tierSavedTimeoutRef.current) clearTimeout(tierSavedTimeoutRef.current);
+    tierSavedTimeoutRef.current = null;
+  }, [activeOwnerKey]);
+
+  useEffect(() => () => {
+    if (tierSavedTimeoutRef.current) clearTimeout(tierSavedTimeoutRef.current);
+    if (refreshTimeoutRef.current) clearTimeout(refreshTimeoutRef.current);
+  }, []);
+
+  // Carga inicial del régimen desde kingdom.foodTier con fallback a 'normal' (Requisito 2 / Test 35)
+  useEffect(() => {
+    if (kingdom) {
+      const persistedTier = kingdom.foodTier;
+      if (persistedTier && (persistedTier === 'minima' || persistedTier === 'normal' || persistedTier === 'abundante' || persistedTier === 'excelente')) {
+        setSelectedFoodTier(persistedTier as ValidFoodTier);
+      } else {
+        setSelectedFoodTier('normal');
+      }
+    }
+  }, [kingdom?._id, kingdom?.foodTier]);
+
+  // Manejador del cambio de régimen alimentario con transición en servidor
+  const handleFoodTierChange = async (tier: ValidFoodTier) => {
+    if (tier === selectedFoodTier && tierSaveStatus !== 'error') return;
+
+    if (!isOwner) {
+      // Modo demo o visitante: modificación puramente local en memoria para explorar la proyección
+      setSelectedFoodTier(tier);
+      setTierSaveStatus('idle');
+      setTierErrorMessage(null);
+      return;
+    }
+
+    // Reino propio verificado: mutación persistente en Convex
+    const requestOwnerKey = activeOwnerKey;
+    setTierSaveStatus('saving');
+    setTierErrorMessage(null);
+    try {
+      const res = await setKingdomFoodTier({
+        kingdomId: kingdom!._id,
+        foodTier: tier,
+      });
+      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
+      if (res && res.success) {
+        setSelectedFoodTier(tier);
+        setTierSaveStatus('saved');
+        setTierErrorMessage(null);
+        if (tierSavedTimeoutRef.current) clearTimeout(tierSavedTimeoutRef.current);
+        tierSavedTimeoutRef.current = setTimeout(() => {
+          setTierSaveStatus(prev => prev === 'saved' ? 'idle' : prev);
+        }, 3000);
+      } else {
+        throw new Error((res as any)?.error || 'Fallo de respuesta al actualizar régimen.');
+      }
+    } catch (err: any) {
+      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
+      // Revertir selector al valor oficial confirmado por el servidor (Test 37)
+      const confirmedTier = (kingdom?.foodTier as ValidFoodTier) || 'normal';
+      setSelectedFoodTier(confirmedTier);
+      setTierSaveStatus('error');
+      setTierErrorMessage(err?.message || 'Error al persistir el régimen en el servidor Convex.');
+    }
+  };
+
+  // Manejador de liquidación autoritativa (Requisito 3)
+  // [M-04] Política de descanso del Castillo (P15, P55)
+  const handleRestPolicyChange = async (restPolicy: string) => {
+    if (!isOwner || !kingdom || restPolicy === (kingdom.restPolicy ?? 'normal')) return;
+    setRestPolicySaving(true);
+    setRestPolicyError(null);
+    try {
+      await setRestPolicy({ kingdomId: kingdom._id, restPolicy });
+    } catch (err: any) {
+      setRestPolicyError(err?.message || 'No se pudo cambiar la política de descanso.');
+    } finally {
+      setRestPolicySaving(false);
+    }
+  };
+
+  const handleSettleEconomy = async () => {
+    if (!isOwner || !kingdom) return;
+
+    const requestOwnerKey = activeOwnerKey;
+    setIsSettling(true);
+    setSettleError(null);
+    try {
+      const res = await settleKingdomEconomy({
+        kingdomId: kingdom._id,
+      });
+      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
+      if (res && res.success) {
+        setLastSettlement({
+          timestamp: res.lastUpdated || Date.now(),
+          foodDelta: res.foodDelta ?? 0,
+          foodResult: res.resources?.food ?? 0,
+          isStarving: Boolean(res.isStarving),
+          starvationSeconds: res.starvationSeconds ?? 0,
+          starvationPhase: res.starvationPhase ?? 0,
+          elapsedSeconds: res.elapsedSeconds ?? 0,
+          appliedTier: res.appliedFoodTier ?? selectedFoodTier,
+          dailyProduction: res.dailyProduction ?? null,
+          dailyFoodConsumption: res.dailyFoodConsumption ?? null,
+          dailyTaxIncome: res.dailyTaxIncome ?? null,
+          taxesCollected: res.taxesCollected ?? 0,
+          productivityMultiplier: res.productivityMultiplier ?? 1,
+          population: res.population ?? null,
+          happiness: typeof res.happiness === 'number' ? res.happiness : null,
+          militaryMorale: typeof res.militaryMorale === 'number' ? res.militaryMorale : null,
+          militaryDesertion: res.militaryDesertion ?? 0,
+          storageCapacity: typeof res.storageCapacity === 'number' ? res.storageCapacity : null,
+          wastedByStorage: res.wastedByStorage ?? null,
+          professions: res.professions ?? null,
+          glory: res.glory ?? null,
+          mercenaries: res.mercenaries ?? null,
+          restPolicy: res.restPolicy ?? 'normal',
+        });
+        setSettleError(null);
+      } else {
+        throw new Error((res as any)?.error || 'Error al procesar la liquidación en Convex.');
+      }
+    } catch (err: any) {
+      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
+      setSettleError(err?.message || 'Error de conexión o autorización al liquidar economía.');
+    } finally {
+      if (activeOwnerKeyRef.current === requestOwnerKey) setIsSettling(false);
+    }
+  };
+
+  const handleWorkerReassignment = async (
+    event: React.FormEvent<HTMLFormElement>,
+    jobType: string
+  ) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!isOwner || !kingdom) return;
+
+    const rawAssignedCount = new FormData(form).get('assignedCount');
+    const assignedCount = typeof rawAssignedCount === 'string' ? Number(rawAssignedCount) : NaN;
+    if (!Number.isInteger(assignedCount) || assignedCount < 0) {
+      setWorkerSaveError('La asignación debe ser un entero no negativo.');
+      form.reset();
+      return;
+    }
+
+    const requestOwnerKey = activeOwnerKey;
+    setSavingWorkerJob(jobType);
+    setWorkerSaveError(null);
+    setWorkerSaveMessage(null);
+    try {
+      const result = await reassignPopulationJob({
+        kingdomId: kingdom._id,
+        jobType,
+        assignedCount,
+      });
+      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
+      if (!result?.success) {
+        throw new Error('El servidor no confirmó la reasignación.');
+      }
+      setWorkerSaveMessage(
+        `${result.assignedCount} asignados a ${jobLabels[jobType]?.label ?? jobType}; ${result.available} disponibles.`
+      );
+      form.reset();
+    } catch (err: unknown) {
+      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
+      setWorkerSaveError(
+        err instanceof Error ? err.message : 'Error de conexión o autorización al reasignar trabajadores.'
+      );
+      form.reset();
+    } finally {
+      if (activeOwnerKeyRef.current === requestOwnerKey) setSavingWorkerJob(null);
+    }
+  };
+
+  const handleConstructionCancellation = (construction: ConstructionRecord) => {
+    if (!isOwner || !kingdom) return;
+    setConstructionError(null);
+    setConfirmCancelConstruction(construction);
+  };
+
+  const handleCloseCancelDialog = () => {
+    if (cancellingConstruction !== null) return;
+    setConfirmCancelConstruction(null);
+  };
+
+  const handleConfirmCancellation = async () => {
+    if (!isOwner || !kingdom || !confirmCancelConstruction) return;
+    if (cancellingConstruction !== null) return;
+
+    const constructionToCancel = confirmCancelConstruction;
+    setCancellingConstruction(constructionToCancel._id);
+    setConstructionError(null);
+    setConstructionMessage(null);
+    try {
+      const result = await cancelConstruction({
+        kingdomId: kingdom._id,
+        constructionId: constructionToCancel._id,
+      });
+      if (result && (result as any).success === false) {
+        const rawErr = (result as any).error || "El servidor no confirmó la cancelación.";
+        console.debug("[cancelConstruction] Rechazado por validación:", rawErr);
+        setConstructionError(normalizeErrorMessage(rawErr));
+        return;
+      }
+      if (!result?.success) throw new Error("El servidor no confirmó la cancelación.");
+      setConstructionMessage(
+        `Construcción de ${constructionToCancel.buildingType ?? "edificio"} cancelada; se aplicó el reembolso confirmado por Convex.`
+      );
+      setConfirmCancelConstruction(null);
+    } catch (error) {
+      console.debug("[cancelConstruction] Excepción capturada:", error);
+      setConstructionError(normalizeErrorMessage(error));
+    } finally {
+      setCancellingConstruction(null);
+    }
+  };
+
+  const handleConstructionStart = async (buildingType: string) => {
+    if (!isOwner || !kingdom) return;
+    const requestOwnerKey = activeOwnerKey;
+    setStartingConstruction(buildingType);
+    setConstructionError(null);
+    setConstructionMessage(null);
+    try {
+      const result = await startConstruction({ kingdomId: kingdom._id, buildingType });
+      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
+      if (result && (result as any).success === false) {
+        const rawErr = (result as any).error || "No se pudo iniciar la construcción.";
+        console.debug("[startConstruction] Rechazado por validación:", rawErr);
+        setConstructionError(normalizeErrorMessage(rawErr));
+        return;
+      }
+      if (!result?.success && !result?.targetLevel) {
+        throw new Error("Convex no confirmó el inicio de construcción.");
+      }
+      setConstructionMessage(`${result.buildingType}, nivel ${result.targetLevel}, añadido a la cola del servidor.`);
+    } catch (error) {
+      if (activeOwnerKeyRef.current !== requestOwnerKey) return;
+      console.debug("[startConstruction] Excepción capturada:", error);
+      setConstructionError(normalizeErrorMessage(error));
+    } finally {
+      if (activeOwnerKeyRef.current === requestOwnerKey) setStartingConstruction(null);
+    }
+  };
+
+  const handleBootstrapBuildings = async () => {
+    if (!isOwner || !kingdom) return;
+    setBootstrapBusy('buildings');
+    setBootstrapMessage(null);
+    try {
+      const result = await bootstrapInitialBuildings({ kingdomId: kingdom._id });
+      setBootstrapMessage(result.inserted
+        ? `Edificios fundacionales recibidos: ${Object.entries(result.levels).map(([type, level]) => `${type} ${level}`).join(', ')}.`
+        : 'El reino ya tenía edificios; no se añadió nada.');
+    } catch (error) {
+      setBootstrapMessage(error instanceof Error ? error.message : 'No se pudieron asignar los edificios fundacionales.');
+    } finally {
+      setBootstrapBusy(null);
+    }
+  };
+
+  const handleEnsureHomeTerritory = async () => {
+    if (!isOwner || !kingdom) return;
+    setBootstrapBusy('territory');
+    setBootstrapMessage(null);
+    try {
+      const result = await ensureMyHomeTerritory({ kingdomId: kingdom._id });
+      setBootstrapMessage(result.success ? `Territorio principal asignado en la celda ${result.homeTerritoryId}.` : 'No quedan celdas libres en el mapa.');
+    } catch (error) {
+      setBootstrapMessage(error instanceof Error ? error.message : 'No se pudo asignar el territorio principal.');
+    } finally {
+      setBootstrapBusy(null);
+    }
+  };
+
+  // Liquidación automática al cargar el reino propio por primera vez en la sesión (sin bucles)
+  useEffect(() => {
+    const settlementKey = activeOwnerKey;
+    if (isOwner && kingdom && settlementKey && !hasAutoSettledRef.current[settlementKey]) {
+      hasAutoSettledRef.current[settlementKey] = true;
+      handleSettleEconomy();
+    }
+  }, [isOwner, kingdom?._id, viewer?.subject]);
+
+  // Fase 3: la simulación/proyección (simulationResult/resourceRates/
+  // resourceCards) vive en LiveEconomySections con su propio tick.
+  // Etiquetas de edificios memoizadas (prop estable para paneles lazy con memo).
+  const buildingLabels = useMemo<Record<string, string>>(
+    () => Object.fromEntries(
+      Object.entries(constructionState?.catalog ?? {}).map(([type, rule]) => [type, rule.label])
+    ),
+    [constructionState?.catalog]
+  );
+  const marketResources = useMemo(
+    () => (resources ? {
+      gold: resources.gold,
+      wood: resources.wood,
+      stone: resources.stone,
+      iron: resources.iron,
+      food: resources.food,
+    } : undefined),
+    [resources]
+  );
+  const openUniversityTab = useCallback(() => setActiveTab('universidad'), []);
+  const openMapTab = useCallback(() => setActiveTab('mapa'), []);
+
+  const handleManualRefresh = () => {
+    setIsRefreshing(true);
+    if (refreshTimeoutRef.current) clearTimeout(refreshTimeoutRef.current);
+    refreshTimeoutRef.current = setTimeout(() => {
+      setIsRefreshing(false);
+    }, 600);
+  };
+
+  // 1. Si el usuario no está autenticado, mostrar pantalla de inicio / bienvenida (P4)
+  if (!isAuthenticated) {
+    return (
+      <HomeScreen />
+    );
+  }
+
+  // 2. Estado de carga inicial (consultando sesión o reino en Convex)
+  if (isLoading || viewer === undefined || (activeUserId && kingdomData === undefined)) {
+    return (
+      <div className="min-h-[500px] flex flex-col items-center justify-center p-8 text-center space-y-4">
+        <div className="w-12 h-12 rounded-full border-2 border-[#d4af37]/20 border-t-[#d4af37] animate-spin flex items-center justify-center">
+          <Crown className="w-5 h-5 text-[#d4af37]" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-base font-serif font-semibold text-[#f4eedb]">Convocando los registros de la corona...</h2>
+          <p className="text-xs text-[#8e816d]">Recuperando estado autoritativo desde el backend de Convex</p>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. Si el usuario autenticado aún no tiene un reino propio: código de recuperación (una vez) y asistente de fundación (P4-P9, paso 2)
+  if (!kingdom) {
+    return (
+      <RecoveryCodeGate>
+        <div className="space-y-4">
+          <div className="text-center text-xs text-[#8e816d]">
+            {viewer ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950/40 border border-emerald-800/40 text-emerald-400 font-serif">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Gobernante: {viewer.rulerName ?? viewer.name ?? 'sesión iniciada'}</span>
+              </span>
+            ) : (
+              <div className="max-w-md mx-auto space-y-3">
+                <div className="p-4 bg-amber-950/40 border-2 border-amber-600/40 rounded-xl text-amber-200 text-xs text-left shadow-lg">
+                  <div className="flex items-center gap-2 font-bold text-amber-300 text-sm mb-2">
+                    <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0" />
+                    <span>Sesión no validada por el servidor</span>
+                  </div>
+                  <p className="text-[11px] text-amber-300/90 leading-relaxed mb-4">
+                    Tu navegador tiene un token de sesión antiguo que el servidor ya no reconoce. Para fundar tu reino, <strong>debes cerrar sesión y volver a entrar</strong> con tu nombre de gobernante y contraseña.
+                  </p>
+                  <button
+                    onClick={() => signOut()}
+                    className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-amber-950 font-bold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Cerrar sesión ahora
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          {viewer && (
+            <div className="max-w-3xl mx-auto">
+              <OutageCompensationCard
+                status={outageCompStatus}
+                onClaim={handleClaimOutageCompensation}
+                busy={compBusy}
+                feedback={compFeedback}
+                error={compError}
+              />
+            </div>
+          )}
+          <FoundingWizard 
+            defaultMonarchName={viewer?.rulerName ?? ''} 
+            onFounded={() => setActiveTab('aldea')} 
+            disabled={!viewer}
+          />
+        </div>
+      </RecoveryCodeGate>
+    );
+  }
+
+  // Cálculos demográficos confirmados
+  const totalPop = population?.total ?? null;
+  const capacityPop = constructionState?.residentialCapacity ?? population?.capacity ?? null;
+  const availablePop = population?.available ?? null;
+  const isStarving = population?.starving;
+
+  // Cálculos de ejército confirmados
+  const totalTroops = armyUnits ? armyUnits.reduce((acc, u) => acc + (u.count || 0), 0) : null;
+  const totalAssignedWorkers = populationJobs?.reduce(
+    (total, job) => total + job.assignedCount,
+    0
+  ) ?? null;
+
+  // Etiquetas legibles de oficios
+  const jobCapacity = (job: string): string => {
+    const capacity = constructionState?.jobCapacities?.[job as keyof NonNullable<typeof constructionState.jobCapacities>];
+    return typeof capacity === 'number' ? `capacidad de edificios: ${capacity.toLocaleString('es-ES')}` : 'capacidad sin dato';
+  };
+  const jobLabels: Record<string, { label: string; color: string; desc: string }> = {
+    agriculture: { label: 'Agricultura', color: 'bg-emerald-500', desc: `2 alimentos por agricultor y día · ${jobCapacity('agriculture')}` },
+    wood: { label: 'Aserradero (madera)', color: 'bg-lime-700', desc: `1 madera por trabajador y día · ${jobCapacity('wood')}` },
+    stone: { label: 'Cantería (piedra)', color: 'bg-stone-500', desc: `0,75 piedra por trabajador y día · ${jobCapacity('stone')}` },
+    iron: { label: 'Minería de hierro', color: 'bg-amber-600', desc: `0,40 hierro por trabajador y día · ${jobCapacity('iron')}` },
+    gold: { label: 'Minería de oro', color: 'bg-yellow-500', desc: `0,20 oro por trabajador y día · ${jobCapacity('gold')}` },
+    medicine: { label: 'Medicina (Hospital militar)', color: 'bg-teal-500', desc: PROFESSION_EFFECTS.medicine.description },
+    religion: { label: 'Religión (Iglesia)', color: 'bg-indigo-400', desc: PROFESSION_EFFECTS.religion.description },
+    entertainment: { label: 'Circo y feria', color: 'bg-pink-500', desc: PROFESSION_EFFECTS.entertainment.description },
+    bakery: { label: 'Panadería', color: 'bg-orange-400', desc: PROFESSION_EFFECTS.bakery.description },
+    construction: { label: 'Construcción y obras', color: 'bg-amber-800', desc: PROFESSION_EFFECTS.construction.description },
+    mining: { label: 'Minería (heredado)', color: 'bg-neutral-500', desc: 'Oficio heredado sin efecto: reasigna a hierro, piedra u oro' },
+    military: { label: 'Guarnición (heredado)', color: 'bg-neutral-500', desc: 'Oficio heredado sin efecto: las tropas se entrenan en el Cuartel' },
+    scholars: { label: 'Eruditos (heredado)', color: 'bg-neutral-500', desc: 'Oficio heredado sin efecto: la investigación se hace en la Universidad' },
+  };
+  const persistedJobTypes = new Set((populationJobs ?? []).map(job => job.jobType.trim().toLowerCase()));
+  const visibleJobTypes = Object.keys(jobLabels).filter(jobType =>
+    !['mining', 'military', 'scholars'].includes(jobType) || persistedJobTypes.has(jobType)
+  );
+
+  // buildingLabels: memoizado más arriba (antes de los retornos tempranos).
+
+  // Etiquetas legibles de unidades militares
+  const unitLabels: Record<string, { label: string; icon: React.ReactNode; desc: string }> = {
+    infanteria: { label: 'Infantería Regular', icon: <Swords className="w-4 h-4 text-rose-400" />, desc: 'Tropas de línea cuerpo a cuerpo con escudo' },
+    caballeria: { label: 'Caballería de Choque', icon: <Target className="w-4 h-4 text-amber-400" />, desc: 'Jinetes rápidos con lanza y armadura' },
+    arqueria: { label: 'Cuerpo de Arquería', icon: <Shield className="w-4 h-4 text-emerald-400" />, desc: 'Tiradores de proyectiles para defensa y asedio' },
+    asedio: { label: 'Máquinas de Asedio', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Catapultas y arietes pesados' },
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Indicador de estado de sesión / Demo */}
+
+      {/* ====================================================================
+          1. CABECERA HERÁLDICA DEL REINO (ESTRATEGIA MEDIEVAL)
+          ==================================================================== */}
+      <section className="bg-gradient-to-b from-[#19150f] to-[#12100c] border border-[#382f20] rounded-xl p-5 md:p-6 shadow-xl relative overflow-hidden">
+        {/* Adorno heráldico de fondo */}
+        <div className="absolute right-0 top-0 w-80 h-full opacity-5 pointer-events-none flex items-center justify-end pr-4">
+          <Castle className="w-72 h-72 text-[#d4af37]" />
+        </div>
+
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="flex items-start sm:items-center gap-4">
+            {civilizationEmblem(kingdom.civilization) ? (
+              <img
+                src={civilizationEmblem(kingdom.civilization) ?? undefined}
+                alt={`Emblema de ${CIVILIZATION_LABELS[kingdom.civilization] ?? kingdom.civilization}`}
+                className="w-14 h-14 object-cover rounded-lg border border-[#d4af37]/40 shadow-inner flex-shrink-0"
+                loading="lazy"
+                decoding="async"
+                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              />
+            ) : (
+              <div className="p-3 bg-[#241c12] border border-[#d4af37]/40 rounded-lg text-[#d4af37] shadow-inner flex-shrink-0">
+                <Crown className="w-8 h-8" />
+              </div>
+            )}
+            <div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#a3947e] font-serif uppercase tracking-widest mb-1">
+                <span>Civilización {CIVILIZATION_LABELS[kingdom.civilization] ?? kingdom.civilization ?? 'sin asignar'}</span>
+                <span aria-hidden="true" className="text-[#594d3c]">•</span>
+                <span className="text-[#d4af37] font-semibold">{kingdom.castleName}</span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-[#f7f2e4] font-serif tracking-wide drop-shadow-sm">
+                {kingdom.name}
+              </h1>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#8e816d] mt-1.5">
+                {kingdom.monarchName && (
+                  <span>Soberano: <strong className="text-[#e2d7c0] font-normal">{kingdom.monarchName}</strong></span>
+                )}
+                {kingdom.taxPolicy && (
+                  <>
+                    <span aria-hidden="true" className="text-[#453d30]">•</span>
+                    <span>Impuestos: <span className="text-[#c7beac] capitalize">{kingdom.taxPolicy}</span></span>
+                  </>
+                )}
+                {kingdomData?.season && (
+                  <>
+                    <span aria-hidden="true" className="text-[#453d30]">•</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Sun className="w-3 h-3 text-amber-300" />
+                      {kingdomData.season.label} ({Math.round(kingdomData.season.progress * 100)} %)
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Medidores de Estado: Felicidad y Moral */}
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-3 pt-3 md:pt-0 border-t md:border-t-0 border-[#262017]">
+            <div className="bg-[#16130e] border border-[#2d251a] rounded-lg px-3.5 py-2.5 flex items-center gap-3">
+              <div className="p-2 bg-emerald-950/50 rounded text-emerald-400">
+                <Heart className="w-4 h-4" />
+              </div>
+              <div>
+                <span className="text-[10px] text-[#8e816d] uppercase tracking-wider block font-medium">Bienestar</span>
+                <span className="text-base font-bold text-emerald-400 font-serif">
+                  {typeof kingdom.happiness === 'number' ? `${kingdom.happiness}%` : 'No disponible'}
+                </span>
+              </div>
+            </div>
+            <div className="bg-[#16130e] border border-[#2d251a] rounded-lg px-3.5 py-2.5 flex items-center gap-3">
+              <div className="p-2 bg-rose-950/50 rounded text-rose-400">
+                <Shield className="w-4 h-4" />
+              </div>
+              <div>
+                <span className="text-[10px] text-[#8e816d] uppercase tracking-wider block font-medium">Moral Marcial</span>
+                <span className="text-base font-bold text-rose-400 font-serif">
+                  {typeof kingdom.militaryMorale === 'number' ? `${kingdom.militaryMorale}%` : 'No disponible'}
+                </span>
+              </div>
+            </div>
+            <div className="bg-[#16130e] border border-[#2d251a] rounded-lg px-3.5 py-2.5 flex items-center gap-3">
+              <div className="p-2 bg-amber-950/50 rounded text-[#d4af37]">
+                <Award className="w-4 h-4" />
+              </div>
+              <div>
+                <span className="text-[10px] text-[#8e816d] uppercase tracking-wider block font-medium">Honor</span>
+                <span className="text-base font-bold text-[#d4af37] font-serif">{(kingdom.honor ?? 0).toLocaleString('es-ES')}</span>
+              </div>
+            </div>
+            <div className="bg-[#16130e] border border-[#2d251a] rounded-lg px-3.5 py-2.5 flex items-center gap-3">
+              <div className="p-2 bg-sky-950/50 rounded text-sky-300">
+                <Scroll className="w-4 h-4" />
+              </div>
+              <div>
+                <span className="text-[10px] text-[#8e816d] uppercase tracking-wider block font-medium">Gloria</span>
+                <span className="text-base font-bold text-sky-300 font-serif">{(kingdom.glory ?? 0).toLocaleString('es-ES', { maximumFractionDigits: 1 })}</span>
+                <span className="text-[10px] text-[#695d4c] block">decae 1/día · +1 moral por cada 10</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <TabNavigation active={activeTab} onChange={setActiveTab} parliamentBadge={parliamentBadge?.badgeCount ?? 0} />
+      <Suspense fallback={null}><MissionCelebrations kingdomId={kingdom._id} enabled={isOwner} /></Suspense>
+
+      {activeTab === 'ejercito' && (
+        <Suspense fallback={<PanelLoadingFallback />}>
+          <ArmyPanel kingdomId={kingdom._id} isOwner={isOwner} buildingLabels={buildingLabels} />
+        </Suspense>
+      )}
+      {activeTab === 'universidad' && (
+        <Suspense fallback={<PanelLoadingFallback />}>
+          <UniversityPanel kingdomId={kingdom._id} isOwner={isOwner} buildingLabels={buildingLabels} buildingLevels={constructionState?.buildingLevels} />
+        </Suspense>
+      )}
+      {activeTab === 'expansion' && (
+        <Suspense fallback={<PanelLoadingFallback />}>
+          <ExpansionPanel
+            kingdomId={kingdom._id}
+            isOwner={isOwner}
+            capitalName={kingdom.castleName}
+            homeTerritoryId={kingdom.homeTerritoryId ?? null}
+            onOpenUniversity={openUniversityTab}
+            onOpenMap={openMapTab}
+          />
+        </Suspense>
+      )}
+      {activeTab === 'parlamento' && (
+        <Suspense fallback={<PanelLoadingFallback />}>
+          <ParliamentPanel
+            kingdomId={kingdom._id}
+            isOwner={isOwner}
+            kingdomName={kingdom.name}
+            taxRate={typeof kingdom.taxRate === 'number' ? kingdom.taxRate : null}
+            lastDailyBonusAt={typeof kingdom.lastDailyBonusAt === 'number' ? kingdom.lastDailyBonusAt : null}
+            dailyBonusCooldownMs={DAILY_BONUS.COOLDOWN_MS}
+            dailyBonusHonor={DAILY_BONUS.HONOR}
+          />
+        </Suspense>
+      )}
+      {activeTab === 'mapa' && (
+        <Suspense fallback={<PanelLoadingFallback />}>
+          <MapPanel kingdomId={kingdom._id} isOwner={isOwner} homeTerritoryId={kingdom.homeTerritoryId ?? null} />
+        </Suspense>
+      )}
+
+      {activeTab === 'aldea' && (<>
+      {isOwner && (
+        <OutageCompensationCard
+          status={outageCompStatus}
+          kingdomId={kingdom._id}
+          onClaim={handleClaimOutageCompensation}
+          busy={compBusy}
+          feedback={compFeedback}
+          error={compError}
+        />
+      )}
+      <Suspense fallback={<PanelLoadingFallback />}><MissionsPanel kingdomId={kingdom._id} isOwner={isOwner} /></Suspense>
+      <LiveEconomySections
+        kingdom={kingdom}
+        resources={resources}
+        population={population}
+        populationJobs={populationJobs}
+        armyUnits={armyUnits}
+        buildings={buildings}
+        selectedFoodTier={selectedFoodTier}
+        activeUserId={activeUserId ?? undefined}
+        isOwner={isOwner}
+        lastSettlement={lastSettlement}
+        settleError={settleError}
+        handleSettleEconomy={handleSettleEconomy}
+        tierSaveStatus={tierSaveStatus}
+        tierErrorMessage={tierErrorMessage}
+        handleFoodTierChange={handleFoodTierChange}
+        restPolicySaving={restPolicySaving}
+        restPolicyError={restPolicyError}
+        handleRestPolicyChange={handleRestPolicyChange}
+        showProjectionDetails={showProjectionDetails}
+        setShowProjectionDetails={setShowProjectionDetails}
+        jobCapacities={constructionState?.jobCapacities}
+      />
 
       {/* ====================================================================
           2.C. SECCIÓN MERCADO — INTERCAMBIO DE RECURSOS DEL REINO
           ==================================================================== */}
-      <MarketPanel
-        kingdomId={kingdom._id}
-        isOwner={isOwner}
-        resources={resources ? {
-          gold: resources.gold,
-          wood: resources.wood,
-          stone: resources.stone,
-          iron: resources.iron,
-          food: resources.food,
-        } : undefined}
-        storageCapacity={lastSettlement?.storageCapacity ?? null}
-        buildingLevels={constructionState?.buildingLevels}
-      />
+      <Suspense fallback={<PanelLoadingFallback />}>
+        <MarketPanel
+          kingdomId={kingdom._id}
+          isOwner={isOwner}
+          resources={marketResources}
+          storageCapacity={lastSettlement?.storageCapacity ?? null}
+          buildingLevels={constructionState?.buildingLevels}
+        />
+      </Suspense>
 
       {/* ====================================================================
           3. PANELES CENTRALES: DEMOGRAFÍA & EJÉRCITO (RESPONSIVE 2 COLUMNAS)
@@ -2440,69 +2714,16 @@ function KingdomOverviewContent() {
 
         {/* Resumen de cola activa del servidor si hay construcciones en curso */}
         {constructionState?.constructionQueue && constructionState.constructionQueue.length > 0 && (
-          <div className="bg-[#19140e] border border-[#3d301f] rounded-xl p-4 space-y-3 shadow-inner">
-            <div className="flex items-center justify-between border-b border-[#2d2215] pb-2">
-              <span className="text-xs font-serif font-bold text-[#d4af37] uppercase tracking-wider flex items-center gap-2">
-                <Clock className="w-4 h-4" />
-                Obras Activas en la Cuadrilla ({constructionState.constructionQueue.length}/2)
-              </span>
-              <span className="text-[10px] text-[#8e816d] font-mono">Reloj Autoritativo</span>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {constructionState.constructionQueue.map((construction) => {
-                const timingAvailable = hasConstructionTiming(construction);
-                const progress = timingAvailable
-                  ? constructionProgress(construction, constructionDisplayServerTime)
-                  : null;
-                const remainingSeconds = timingAvailable
-                  ? Math.max(0, (construction.startedAt + construction.durationMs - constructionDisplayServerTime) / 1000)
-                  : null;
-                const notStarted = timingAvailable && construction.startedAt > constructionDisplayServerTime;
-                const progressLabel = progress === null ? 'En curso' : `${Math.floor(progress)}%`;
-                const label = buildingLabels[construction.buildingType ?? ''] ?? construction.buildingType ?? 'Edificio';
-
-                return (
-                  <div key={construction._id} className="bg-[#120f0b] border border-[#2b2215] rounded-lg p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-2 font-semibold text-[#f0e8d4]">
-                        {buildingImage(construction.buildingType, kingdom.civilization) && (
-                          <img
-                            src={buildingImage(construction.buildingType, kingdom.civilization) ?? undefined}
-                            alt={label}
-                            className="w-10 h-10 object-cover rounded border border-[#3d3221]"
-                            loading="lazy"
-                            decoding="async"
-                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                          />
-                        )}
-                        {label} (Nivel {construction.targetLevel ?? '—'})
-                      </span>
-                      <span className="font-mono text-[#d4af37] font-bold">{progressLabel}</span>
-                    </div>
-                    <div className="w-full h-2 bg-[#0c0a07] rounded-full overflow-hidden border border-[#261f14]">
-                      <div
-                        className="h-full bg-gradient-to-r from-amber-600 to-[#d4af37] transition-all duration-500 rounded-full"
-                        style={{ width: `${Math.min(100, Math.max(0, progress ?? 0))}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] text-[#8e816d]">
-                      <span>{notStarted ? 'Comienza en breve' : remainingSeconds !== null ? `Tiempo restante: ${formatSecondsDuration(remainingSeconds)}` : 'En proceso'}</span>
-                      {isOwner && !notStarted && progress !== null && progress < 100 && (
-                        <button
-                          type="button"
-                          onClick={() => handleConstructionCancellation(construction)}
-                          disabled={cancellingConstruction !== null}
-                          className="text-rose-300 hover:text-rose-200 underline text-[11px] cursor-pointer"
-                        >
-                          {cancellingConstruction === construction._id ? 'Cancelando…' : 'Cancelar (50% reembolso)'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <ActiveConstructionQueue
+            constructionQueue={constructionState.constructionQueue}
+            buildingLabels={buildingLabels}
+            civilization={kingdom.civilization}
+            isOwner={isOwner}
+            cancellingConstruction={cancellingConstruction}
+            onCancelConstruction={handleConstructionCancellation}
+            constructionClockAnchor={constructionClockAnchor}
+            constructionServerTimeMs={constructionState.serverTimeMs}
+          />
         )}
 
         {/* Mensajes de feedback de construcción */}
@@ -2711,46 +2932,14 @@ function KingdomOverviewContent() {
 
                         {/* Bloque de construcción en progreso si este edificio está en la cola */}
                         {activeConstruction && (
-                          <div className="pt-2 space-y-1.5 bg-[#0e0c09] p-2.5 rounded border border-[#2d2215]">
-                            <div className="flex items-center justify-between text-[11px]">
-                              <span className="text-[#d4af37] font-medium flex items-center gap-1">
-                                <Clock className="w-3.5 h-3.5" />
-                                <span>Progreso de mejora a Nivel {activeConstruction.targetLevel}:</span>
-                              </span>
-                              <span className="font-mono text-amber-300 font-bold">
-                                {hasConstructionTiming(activeConstruction)
-                                  ? `${Math.floor(constructionProgress(activeConstruction, constructionDisplayServerTime) ?? 0)}%`
-                                  : 'En curso'}
-                              </span>
-                            </div>
-                            {hasConstructionTiming(activeConstruction) && (
-                              <div className="w-full h-2 bg-[#1a140e] rounded-full overflow-hidden border border-[#3b2d1c]">
-                                <div
-                                  className="h-full bg-gradient-to-r from-amber-600 to-[#d4af37] transition-all duration-500 rounded-full"
-                                  style={{
-                                    width: `${Math.min(100, Math.max(0, constructionProgress(activeConstruction, constructionDisplayServerTime) ?? 0))}%`,
-                                  }}
-                                />
-                              </div>
-                            )}
-                            <div className="flex items-center justify-between text-[10px] text-[#8e816d] pt-0.5">
-                              <span>
-                                {hasConstructionTiming(activeConstruction)
-                                  ? `Tiempo restante: ${formatSecondsDuration(Math.max(0, (activeConstruction.startedAt + activeConstruction.durationMs - constructionDisplayServerTime) / 1000))}`
-                                  : 'Calculando tiempo...'}
-                              </span>
-                              {isOwner && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleConstructionCancellation(activeConstruction)}
-                                  disabled={cancellingConstruction !== null}
-                                  className="text-rose-400 hover:text-rose-300 underline font-medium cursor-pointer"
-                                >
-                                  {cancellingConstruction === activeConstruction._id ? 'Cancelando…' : 'Cancelar obra (reembolso 50%)'}
-                                </button>
-                              )}
-                            </div>
-                          </div>
+                          <BuildingConstructionProgress
+                            activeConstruction={activeConstruction}
+                            isOwner={isOwner}
+                            cancellingConstruction={cancellingConstruction}
+                            onCancelConstruction={handleConstructionCancellation}
+                            constructionClockAnchor={constructionClockAnchor}
+                            constructionServerTimeMs={constructionState?.serverTimeMs}
+                          />
                         )}
 
                         {/* Costes del siguiente nivel si aplica */}

@@ -6,6 +6,14 @@
  *   npm run benchmark:map -- [--url http://localhost:3000/?benchmark=map] [--out benchmark-browser.json]
  *   [--warmup 2000] [--measure 10000] [--reps 3] [--no-server]
  *
+ * Fase 3: el harness (?benchmark=map) solo existe en desarrollo
+ * (import.meta.env.DEV en src/main.tsx); el build de producción ya no lo
+ * incluye en dist. Por eso este script usa el dev server de Vite
+ * (npm run dev, puerto 3000) y no build+preview: si la URL por defecto no
+ * responde, arranca él mismo un `vite` de desarrollo en ese puerto.
+ * Con --url apuntando a un preview/producción el harness no estará y la
+ * espera de __runMapBenchmarkSuite fallará.
+ *
  * Garantías (Bloque C):
  * - Comprueba explícitamente si Chromium de Playwright está instalado; si no existe, sale con código 2 sin fabricar métricas.
  * - Arranca automáticamente un servidor local Vite si `--url` no responde y no se pasa `--no-server`.
@@ -26,7 +34,7 @@ const getArg = (flag, fallback) => {
 };
 const hasFlag = (flag) => args.includes(flag);
 
-const targetUrl = getArg("--url", "http://127.0.0.1:4173/?benchmark=map");
+const targetUrl = getArg("--url", "http://127.0.0.1:3000/?benchmark=map");
 const outPath = getArg("--out", "benchmark-browser.json");
 const warmupMs = Number(getArg("--warmup", "2000"));
 const measureMs = Number(getArg("--measure", "10000"));
@@ -40,7 +48,7 @@ function failUnsupported(reason) {
         status: "ENVIRONMENT_UNSUPPORTED",
         reason,
         howToRun:
-          "En una máquina o CI con navegador real: 1) npm ci, 2) npx playwright install chromium, 3) npm run build && npm run benchmark:map -- --out benchmark-browser.json",
+          "En una máquina o CI con navegador real: 1) npm ci, 2) npx playwright install chromium, 3) npm run benchmark:map -- --out benchmark-browser.json (arranca el dev server en el puerto 3000 si no responde; el harness solo existe en desarrollo, no en el build de producción)",
         host: {
           platform: process.platform,
           arch: process.arch,
@@ -85,12 +93,10 @@ async function ensureLocalServer(url) {
     throw new Error(`La URL ${url} no responde y se especificó --no-server.`);
   }
   const parsed = new URL(url);
-  const port = parsed.port || "4173";
+  const port = parsed.port || "3000";
   const host = parsed.hostname || "127.0.0.1";
-  const distExists = fs.existsSync(path.resolve("dist", "index.html"));
-  const viteArgs = distExists
-    ? ["vite", "preview", "--host", host, "--port", String(port), "--strictPort"]
-    : ["vite", "--host", host, "--port", String(port), "--strictPort"];
+  // Fase 3: siempre dev server (el harness no existe en producción/preview).
+  const viteArgs = ["vite", "--host", host, "--port", String(port), "--strictPort"];
 
   spawnedServer = spawn("npx", viteArgs, {
     stdio: "ignore",

@@ -32,7 +32,11 @@ function resolveConvexUrl(urlOrDeployment: string | undefined): string | null {
 const convexUrl = resolveConvexUrl(import.meta.env.VITE_CONVEX_URL);
 const rootElement = document.getElementById('root')!;
 
-if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('benchmark') === 'map') {
+// Fase 3: el harness de benchmark solo existe en desarrollo. Al guardar el
+// import dinámico tras import.meta.env.DEV, el build de producción lo
+// elimina y dist ya no contiene el chunk browserBenchmarkHarness.
+// Para medir: npm run dev (puerto 3000) y abrir /?benchmark=map.
+if (import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('benchmark') === 'map') {
   import('./map/browserBenchmarkHarness').then(({ mountBrowserBenchmarkPage }) => {
     mountBrowserBenchmarkPage();
   });
