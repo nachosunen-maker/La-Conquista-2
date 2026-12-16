@@ -118,8 +118,8 @@ export const trainUnits = mutation({
 
     // 3. Obtener edificios persistidos para validar requisitos P23
     const storedBuildings = await ctx.db
-      .query("buildings" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), args.kingdomId))
+      .query("buildings")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId))
       .collect();
 
     const buildingLevels: Record<string, number> = {};
@@ -173,14 +173,14 @@ export const trainUnits = mutation({
     } catch {
       // Fallback a lecturas directas en caso de reinos sin liquidación relacional previa
       const res = await ctx.db
-        .query("resources" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), args.kingdomId))
+        .query("resources")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId))
         .first();
       settledResources = res ?? (kingdom as any).resources;
 
       const pop = await ctx.db
-        .query("population" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), args.kingdomId))
+        .query("population")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId))
         .first();
       populationDoc = pop;
       availableCivilians = pop?.available ?? (kingdom as any).unassignedCivil ?? (kingdom as any).population ?? 0;

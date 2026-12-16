@@ -188,12 +188,12 @@ async function projectKingdomCapacityState(
     territories,
   ] = await Promise.all([
     ctx.db
-      .query("population" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+      .query("population")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
       .first(),
     ctx.db
-      .query("populationJobs" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+      .query("populationJobs")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
       .collect(),
     ctx.db
       .query("buildings")

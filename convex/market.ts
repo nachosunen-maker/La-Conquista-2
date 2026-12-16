@@ -69,12 +69,8 @@ export const getMarketInfo = query({
 
     const mercadoBuilding = await ctx.db
       .query("buildings")
-      .filter((q: any) =>
-        q.and(
-          q.eq(q.field("kingdomId"), args.kingdomId),
-          q.eq(q.field("buildingType"), "mercado")
-        )
-      )
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId))
+      .filter((q: any) => q.eq(q.field("buildingType"), "mercado"))
       .first();
 
     const mercadoLevel = mercadoBuilding?.level ?? 0;
@@ -157,12 +153,8 @@ export const executeResourceExchange = mutation({
     // 2. Validación de nivel de Mercado (requisito obligatorio nivel >= 4)
     const mercadoBuilding = await ctx.db
       .query("buildings")
-      .filter((q: any) =>
-        q.and(
-          q.eq(q.field("kingdomId"), args.kingdomId),
-          q.eq(q.field("buildingType"), "mercado")
-        )
-      )
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId))
+      .filter((q: any) => q.eq(q.field("buildingType"), "mercado"))
       .first();
 
     const mercadoLevel = mercadoBuilding?.level ?? 0;

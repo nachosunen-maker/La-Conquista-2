@@ -115,20 +115,20 @@ function isWorkersDistribution(value: unknown): value is WorkersDistribution {
 
 async function readRelationalKingdomState(ctx: any, kingdomId: any) {
   const resources = await ctx.db
-    .query("resources" as any)
-    .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+    .query("resources")
+    .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
     .first();
   const population = await ctx.db
-    .query("population" as any)
-    .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+    .query("population")
+    .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
     .first();
   const populationJobs = await ctx.db
-    .query("populationJobs" as any)
-    .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+    .query("populationJobs")
+    .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
     .collect();
   const buildings = await ctx.db
-    .query("buildings" as any)
-    .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+    .query("buildings")
+    .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
     .collect();
 
   const armyUnits: any[] = await readArmyUnitsWithMigration(ctx, kingdomId);
@@ -1012,21 +1012,21 @@ export const getKingdom = query({
 
     const [resources, population, populationJobs, armyUnits, buildings, terrainBonuses, completedTechnologyIds] = await Promise.all([
       ctx.db
-        .query("resources" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+        .query("resources")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
         .first(),
       ctx.db
-        .query("population" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+        .query("population")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
         .first(),
       ctx.db
-        .query("populationJobs" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+        .query("populationJobs")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
         .collect(),
       readArmyUnitDocs(ctx, kingdom._id),
       ctx.db
-        .query("buildings" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+        .query("buildings")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
         .collect(),
       readTerrainBonuses(ctx, kingdom._id),
       readCompletedTechnologyIds(ctx, kingdom._id),
@@ -1035,8 +1035,8 @@ export const getKingdom = query({
     const now = Date.now();
     const simulation = calculateSimulatedKingdomResources({
       kingdom,
-      resources,
-      population,
+      resources: resources as any,
+      population: population as any,
       populationJobs,
       armyUnits,
       buildings,
@@ -1117,21 +1117,21 @@ export const getSimulatedKingdomResources = query({
 
     const [resources, population, populationJobs, armyUnits, buildings, terrainBonuses, completedTechnologyIds] = await Promise.all([
       ctx.db
-        .query("resources" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), args.kingdomId))
+        .query("resources")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId))
         .first(),
       ctx.db
-        .query("population" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), args.kingdomId))
+        .query("population")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId))
         .first(),
       ctx.db
-        .query("populationJobs" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), args.kingdomId))
+        .query("populationJobs")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId))
         .collect(),
       readArmyUnitDocs(ctx, args.kingdomId as any),
       ctx.db
-        .query("buildings" as any)
-        .filter((q: any) => q.eq(q.field("kingdomId"), args.kingdomId))
+        .query("buildings")
+        .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId))
         .collect(),
       readTerrainBonuses(ctx, kingdom._id),
       readCompletedTechnologyIds(ctx, kingdom._id),
@@ -1142,8 +1142,8 @@ export const getSimulatedKingdomResources = query({
     // 3. Proyección analítica mediante el adaptador y motor extendido
     const result = calculateSimulatedKingdomResources({
       kingdom,
-      resources,
-      population,
+      resources: resources as any,
+      population: population as any,
       populationJobs,
       armyUnits,
       buildings,

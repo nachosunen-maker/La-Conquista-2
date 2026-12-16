@@ -186,7 +186,7 @@ async function readTrainingQueue(ctx: QueryCtx | MutationCtx, kingdomId: Id<"kin
 async function readPopulationDoc(ctx: QueryCtx | MutationCtx, kingdomId: Id<"kingdoms">): Promise<any> {
   return (ctx.db as any)
     .query("population")
-    .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+    .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
     .first();
 }
 
@@ -953,7 +953,7 @@ async function removeDeadFromPopulation(ctx: MutationCtx, kingdomId: Id<"kingdom
     deadPersons += dead * UNITS[type].populationPerUnit;
   }
   if (deadPersons <= 0) return;
-  const population: any = await (ctx.db as any).query("population").filter((q: any) => q.eq(q.field("kingdomId"), kingdomId)).first();
+  const population: any = await (ctx.db as any).query("population").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId)).first();
   if (!population) return;
   await ctx.db.patch(population._id, { total: Math.max(0, population.total - deadPersons) });
 }

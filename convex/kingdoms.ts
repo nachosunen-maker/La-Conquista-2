@@ -44,20 +44,20 @@ export const getKingdomFull = query({
 
     // 2. Recursos relacionales
     const resources = await ctx.db
-      .query("resources" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+      .query("resources")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
       .first();
 
     // 3. Población general
     const population = await ctx.db
-      .query("population" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+      .query("population")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
       .first();
 
     // 4. Oficios y distribución laboral
     const populationJobs = await ctx.db
-      .query("populationJobs" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+      .query("populationJobs")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
       .collect();
 
     // 5. Unidades militares: armyUnits es la fuente única (D-11); la tabla heredada se une solo en lectura.
@@ -65,13 +65,13 @@ export const getKingdomFull = query({
 
     // Fallar explícitamente si faltan tablas relacionales requeridas; nunca presentar estado inventado.
     const buildings = await ctx.db
-      .query("buildings" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+      .query("buildings")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
       .collect();
 
     const constructionQueue = await ctx.db
-      .query("constructionQueue" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
+      .query("constructionQueue")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
       .collect();
 
     // 8. Tecnologías: progreso por reino (Bloque C)
@@ -93,7 +93,7 @@ export const getKingdomFull = query({
       kingdom,
       season: { id: season.id, label: SEASONS.LABELS[season.id as keyof typeof SEASONS.LABELS], progress: season.progress, effectsEnabled: SEASONS.ENABLED_EFFECTS },
       resources: resources ?? (kingdom as any).resources,
-      population: population ?? populationFallback,
+      population: (population ?? populationFallback) as any,
       populationJobs,
       armyUnits,
       buildings,

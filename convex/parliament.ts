@@ -110,7 +110,7 @@ async function readBuildingLevels(ctx: QueryCtx | MutationCtx, kingdomId: Id<"ki
 }
 
 async function readPopulationTotal(ctx: QueryCtx | MutationCtx, kingdomId: Id<"kingdoms">): Promise<number> {
-  const doc: any = await (ctx.db as any).query("population").filter((q: any) => q.eq(q.field("kingdomId"), kingdomId)).first();
+  const doc: any = await (ctx.db as any).query("population").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId)).first();
   return typeof doc?.total === "number" ? doc.total : 0;
 }
 
@@ -585,7 +585,7 @@ export async function removeDeadFromPopulation(ctx: MutationCtx, kingdomId: Id<"
     deadPersons += dead * UNITS[type].populationPerUnit;
   }
   if (deadPersons <= 0) return;
-  const population: any = await (ctx.db as any).query("population").filter((q: any) => q.eq(q.field("kingdomId"), kingdomId)).first();
+  const population: any = await (ctx.db as any).query("population").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId)).first();
   if (!population) return;
   await ctx.db.patch(population._id, { total: Math.max(0, population.total - deadPersons) });
 }

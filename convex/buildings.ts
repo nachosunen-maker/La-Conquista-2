@@ -59,7 +59,7 @@ export async function insertInitialBuildings(ctx: MutationCtx, kingdomId: Id<"ki
 
 /** [M-07] Trabajadores de construcción: −1 % de duración por cada 10, máximo −20 %. */
 async function constructionWorkersModifier(ctx: { db: any }, kingdomId: Id<"kingdoms">): Promise<number> {
-  const jobs: any[] = await ctx.db.query("populationJobs").filter((q: any) => q.eq(q.field("kingdomId"), kingdomId)).collect();
+  const jobs: any[] = await ctx.db.query("populationJobs").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId)).collect();
   const jobCounts: Record<string, number> = {};
   for (const job of jobs) if (typeof job.jobType === "string") jobCounts[job.jobType.trim().toLowerCase()] = job.assignedCount ?? 0;
   return computeProfessionEffects(jobCounts, {}, PROFESSION_BUILDING_CAPACITY).constructionDurationMultiplier;

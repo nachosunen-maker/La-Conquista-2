@@ -44,23 +44,23 @@ export const auditWormeyDeep = internalQuery({
 
     // 4. Fetch relational state (resources, population, jobs, buildings, tech)
     const resources = await ctx.db
-      .query("resources" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+      .query("resources")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
       .first();
 
     const population = await ctx.db
-      .query("population" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+      .query("population")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
       .first();
 
     const populationJobs = await ctx.db
-      .query("populationJobs" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+      .query("populationJobs")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
       .collect();
 
     const buildings = await ctx.db
-      .query("buildings" as any)
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdom._id))
+      .query("buildings")
+      .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdom._id))
       .collect();
 
     const completedTech = await readCompletedTechnologyIds(ctx, kingdom._id);
