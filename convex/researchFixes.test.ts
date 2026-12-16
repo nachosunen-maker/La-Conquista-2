@@ -836,7 +836,7 @@ describe("§6 — Bonificación centralizada de exploración (+10 % velocidad) d
     expect(planNavajo.durationMs).toBe(3_272_728);
   });
 
-  test("integración convex-test: completar spy_2, consultar mapa (getWorldMap + getWorldMapCompact) e iniciar expedición persiste exactamente durationMs y completesAt sin alterar expediciones previas", async () => {
+  test("integración convex-test: completar spy_2, consultar mapa (getWorldMapCompact) e iniciar expedición persiste exactamente durationMs y completesAt sin alterar expediciones previas", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "u-spy2-exp", "Reino Explorador Spy2", "romanos");
     await seedBuildings(t, kingdomId, { castillo: 3, universidad: 3, cuartel: 2 });
@@ -874,12 +874,9 @@ describe("§6 — Bonificación centralizada de exploración (+10 % velocidad) d
       });
     });
 
-    // 1. Antes de spy_2: d=2 en mapa compacto y completo muestra 3.600s y startExploration persiste 3.600.000 ms
-    const mapBefore = await asUser.query(api.territories.getWorldMap, { kingdomId });
+    // 1. Antes de spy_2: d=2 en mapa compacto muestra 3.600s y startExploration persiste 3.600.000 ms
     const compactBefore = await asUser.query(api.territories.getWorldMapCompact, { kingdomId });
-    const planFullD2Before = mapBefore.cells.find((c: any) => c.cellId === cellD2Before)?.explorationPlan;
     const planCompactD2Before = compactBefore.visibleCells.find((c: any) => c.cellId === cellD2Before)?.explorationPlan;
-    expect(planFullD2Before?.durationSeconds).toBe(3600);
     expect(planCompactD2Before?.durationSeconds).toBe(3600);
 
     const expPre = await asUser.mutation(api.territories.startExploration, {
@@ -918,21 +915,16 @@ describe("§6 — Bonificación centralizada de exploración (+10 % velocidad) d
     expect(preQueueDoc?.completesAt).toBe(T0 + 3_600_000);
 
     // 3. Tras spy_2: d=2 (3.600.000 / 1.10 = 3.272.728 ms -> 3.273 s) y d=4 (7.200.000 / 1.10 = 6.545.455 ms -> 6.546 s)
-    const mapAfter = await asUser.query(api.territories.getWorldMap, { kingdomId });
     const compactAfter = await asUser.query(api.territories.getWorldMapCompact, { kingdomId });
 
-    const planFullD2 = mapAfter.cells.find((c: any) => c.cellId === cellD2After)?.explorationPlan;
     const planCompactD2 = compactAfter.visibleCells.find((c: any) => c.cellId === cellD2After)?.explorationPlan;
-    const planFullD4 = mapAfter.cells.find((c: any) => c.cellId === cellD4After)?.explorationPlan;
     const planCompactD4 = compactAfter.visibleCells.find((c: any) => c.cellId === cellD4After)?.explorationPlan;
 
-    expect(planFullD2).toEqual(planCompactD2);
-    expect(planFullD2?.distance).toBe(2);
-    expect(planFullD2?.durationSeconds).toBe(3273);
+    expect(planCompactD2?.distance).toBe(2);
+    expect(planCompactD2?.durationSeconds).toBe(3273);
 
-    expect(planFullD4).toEqual(planCompactD4);
-    expect(planFullD4?.distance).toBe(4);
-    expect(planFullD4?.durationSeconds).toBe(6546);
+    expect(planCompactD4?.distance).toBe(4);
+    expect(planCompactD4?.durationSeconds).toBe(6546);
 
     const tLaunch = Date.now();
     const expD2 = await asUser.mutation(api.territories.startExploration, {

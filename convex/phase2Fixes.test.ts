@@ -313,7 +313,7 @@ describe("Corrección 2 — Ranuras de investigación por nivel de Universidad (
   });
 });
 
-describe("Corrección 3 — Niebla de guerra coherente en getWorldMap y getWorldMapCompact", () => {
+describe("Corrección 3 — Niebla de guerra coherente en getWorldMapCompact", () => {
   test("impide eludir niebla vía consulta global, oculta celdas en exploración y filtra leyenda de reinos", async () => {
     const t = createTestBackend();
     const kA = await foundKingdom(t, "fog-a", "Reino Alfa");
@@ -325,41 +325,29 @@ describe("Corrección 3 — Niebla de guerra coherente en getWorldMap y getWorld
     const tB = await kB.asUser.query(api.territories.getKingdomTerritories, { kingdomId: kB.kingdomId });
     const capitalB = tB.homeTerritoryId!;
 
-    // 1. Consulta global sin kingdomId en getWorldMap y getWorldMapCompact NO expone propietarios ni capitales
-    const globalFull = await t.query(api.territories.getWorldMap, {});
+    // 1. Consulta global sin kingdomId en getWorldMapCompact NO expone propietarios ni capitales
     const globalCompact = await t.query(api.territories.getWorldMapCompact, {});
 
-    expect(globalFull.kingdomLegend).toEqual([]);
-    expect(globalFull.exploredCount).toBe(0);
-    for (const cell of globalFull.cells) {
-      expect(cell.ownerKingdomId).toBeNull();
-      expect(cell.ownerName).toBeNull();
-      expect(cell.isHome).toBe(false);
-    }
-    expect(globalCompact.visibleCells).toEqual([]);
+    expect(globalCompact.totalCells).toBe(30301);
+    expect(globalCompact.visibleCells).toEqual([]); // Ninguna celda: ni propietarios ni capitales
     expect(globalCompact.kingdomLegend).toEqual([]);
     expect(globalCompact.exploredCount).toBe(0);
+    expect(globalCompact.activeExpeditions).toEqual([]);
+    expect(globalCompact.activeMarches).toEqual([]);
+    expect(globalCompact.pendingClaims).toBe(0);
+    expect(globalCompact.homeTerritoryId).toBeNull();
 
     // 2. Reino A no puede consultar la niebla de Reino B ni un anónimo la de A
-    await expect(kA.asUser.query(api.territories.getWorldMap, { kingdomId: kB.kingdomId })).rejects.toThrow(/No autorizado/i);
     await expect(kA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: kB.kingdomId })).rejects.toThrow(/No autorizado/i);
-    await expect(t.query(api.territories.getWorldMap, { kingdomId: kA.kingdomId })).rejects.toThrow(/No autorizado/i);
     await expect(t.query(api.territories.getWorldMapCompact, { kingdomId: kA.kingdomId })).rejects.toThrow(/No autorizado/i);
 
-    // 3. Capital enemiga no descubierta permanece oculta en ambas consultas y ausente de la leyenda
-    const mapA = await kA.asUser.query(api.territories.getWorldMap, { kingdomId: kA.kingdomId });
+    // 3. Capital enemiga no descubierta permanece oculta (ni siquiera aparece) y ausente de la leyenda
     const compactA = await kA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: kA.kingdomId });
 
-    const capBInFull = mapA.cells.find((c) => c.cellId === capitalB);
-    expect(capBInFull?.state).toBe("fog");
-    expect(capBInFull?.ownerKingdomId).toBeNull();
-    expect(capBInFull?.ownerName).toBeNull();
-    expect(capBInFull?.isHome).toBe(false);
-    expect(capBInFull?.terrain).toBe("desconocido");
-
+    expect(compactA.totalCells).toBe(30301);
+    expect(compactA.visibleCells.length).toBeLessThan(30301); // Solo conocidas/frontera
     const capBInCompact = compactA.visibleCells.find((c) => c.cellId === capitalB);
     expect(capBInCompact).toBeUndefined();
-    expect(mapA.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(false);
     expect(compactA.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(false);
 
     // 4. Celda en estado "exploring" (expedición en curso) NO filtra propietario ni terreno hasta completarse
@@ -382,36 +370,26 @@ describe("Corrección 3 — Niebla de guerra coherente en getWorldMap y getWorld
 
     await kA.asUser.mutation(api.territories.startExploration, { kingdomId: kA.kingdomId, cellId: expTargetId, spiesCount: 1 });
 
-    const mapDuring = await kA.asUser.query(api.territories.getWorldMap, { kingdomId: kA.kingdomId });
     const compactDuring = await kA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: kA.kingdomId });
 
-    const cellDuringFull = mapDuring.cells.find((c) => c.cellId === expTargetId);
     const cellDuringCompact = compactDuring.visibleCells.find((c) => c.cellId === expTargetId);
-    expect(cellDuringFull?.state).toBe("exploring");
-    expect(cellDuringFull?.ownerKingdomId).toBeNull();
-    expect(cellDuringFull?.terrain).toBe("desconocido");
     expect(cellDuringCompact?.state).toBe("exploring");
     expect(cellDuringCompact?.ownerKingdomId).toBeNull();
+    expect(cellDuringCompact?.ownerName).toBeNull();
+    expect(cellDuringCompact?.isHome).toBe(false);
     expect(cellDuringCompact?.terrain).toBe("desconocido");
 
-    // 5. Tras descubrir por exploración/espionaje, ambas consultas muestran exactamente el territorio enemigo y la leyenda
+    // 5. Tras descubrir por exploración/espionaje, la consulta muestra exactamente el territorio enemigo y la leyenda
     await t.run(async (ctx) => {
       await ctx.db.insert("exploredTerritories", { kingdomId: kA.kingdomId, cellId: capitalB, discoveredAt: T0 });
     });
-    const mapAfter = await kA.asUser.query(api.territories.getWorldMap, { kingdomId: kA.kingdomId });
     const compactAfter = await kA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: kA.kingdomId });
 
-    const revealedFull = mapAfter.cells.find((c) => c.cellId === capitalB);
     const revealedCompact = compactAfter.visibleCells.find((c) => c.cellId === capitalB);
-    expect(revealedFull?.state).toBe("explored");
-    expect(String(revealedFull?.ownerKingdomId)).toBe(String(kB.kingdomId));
-    expect(revealedFull?.isHome).toBe(true);
     expect(revealedCompact?.state).toBe("explored");
     expect(String(revealedCompact?.ownerKingdomId)).toBe(String(kB.kingdomId));
     expect(revealedCompact?.isHome).toBe(true);
-    expect(mapAfter.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(true);
     expect(compactAfter.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(true);
-    // Timeout amplio: getWorldMap proyecta las 30.301 celdas (radio 100).
   }, 30_000);
 });
 

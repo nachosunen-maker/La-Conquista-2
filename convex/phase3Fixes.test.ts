@@ -666,8 +666,8 @@ describe("Fase 3 — Bloque C: P38 flujo de combate con scheduler real y garant�
 // ============================================================================
 // BLOQUE D — NIEBLA DE GUERRA Y PRIVACIDAD DEL MAPA
 // ============================================================================
-describe("Fase 3 — Bloque D: Privacidad del mapa, orden de autorización y equivalencia full/compact", () => {
-  test("controla acceso para anónimo, usuario sin reino, reino propio, reino ajeno, espionaje y equivalencia completa/compacta", async () => {
+describe("Fase 3 — Bloque D: Privacidad del mapa y orden de autorización en getWorldMapCompact", () => {
+  test("controla acceso para anónimo, usuario sin reino, reino propio, reino ajeno y espionaje", async () => {
     const t = createTestBackend();
     const kA = await foundKingdom(t, "priv-a", "Reino A");
     const kB = await foundKingdom(t, "priv-b", "Reino B");
@@ -679,44 +679,34 @@ describe("Fase 3 — Bloque D: Privacidad del mapa, orden de autorización y equ
     const tB = await kB.asUser.query(api.territories.getKingdomTerritories, { kingdomId: kB.kingdomId });
     const capitalB = tB.homeTerritoryId!;
 
-    // 1. Usuario NO autenticado: consulta pública global solo expone geografía pública (30.301 celdas, sin dueños/capitales)
-    const anonFull = await t.query(api.territories.getWorldMap, {});
+    // 1. Usuario NO autenticado: consulta pública global no expone celdas, dueños ni capitales
     const anonCompact = await t.query(api.territories.getWorldMapCompact, {});
-    expect(anonFull.totalCells).toBe(30301);
-    expect(anonFull.cells).toHaveLength(30301);
-    expect(anonFull.kingdomLegend).toEqual([]);
-    expect(anonFull.cells.every((c) => c.ownerKingdomId === null && c.ownerName === null && c.isHome === false)).toBe(true);
     expect(anonCompact.totalCells).toBe(30301);
     expect(anonCompact.visibleCells).toEqual([]);
     expect(anonCompact.kingdomLegend).toEqual([]);
+    expect(anonCompact.activeExpeditions).toEqual([]);
+    expect(anonCompact.activeMarches).toEqual([]);
+    expect(anonCompact.pendingClaims).toBe(0);
+    expect(anonCompact.homeTerritoryId).toBeNull();
 
     // Usuario NO autenticado intentando consultar un reino concreto: RECHAZADO
-    await expect(t.query(api.territories.getWorldMap, { kingdomId: kA.kingdomId })).rejects.toThrow(/No autorizado/i);
     await expect(t.query(api.territories.getWorldMapCompact, { kingdomId: kA.kingdomId })).rejects.toThrow(/No autorizado/i);
 
     // 2. Usuario autenticado SIN reino: puede leer geografía pública, pero NO el mapa privado de ningún reino
     const noKingdomGlobal = await userWithoutKingdom.query(api.territories.getWorldMapCompact, {});
     expect(noKingdomGlobal.visibleCells).toEqual([]);
-    await expect(userWithoutKingdom.query(api.territories.getWorldMap, { kingdomId: kA.kingdomId })).rejects.toThrow(/No autorizado/i);
     await expect(userWithoutKingdom.query(api.territories.getWorldMapCompact, { kingdomId: kA.kingdomId })).rejects.toThrow(/No autorizado/i);
 
-    // 3. Usuario de Reino A consultando Reino B: RECHAZADO en ambas consultas
-    await expect(kA.asUser.query(api.territories.getWorldMap, { kingdomId: kB.kingdomId })).rejects.toThrow(/No autorizado/i);
+    // 3. Usuario de Reino A consultando Reino B: RECHAZADO
     await expect(kA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: kB.kingdomId })).rejects.toThrow(/No autorizado/i);
 
-    // 4. Usuario de Reino A consultando su propio reino: capital B no descubierta permanece oculta y equivalencia total full vs compact
-    const ownFull = await kA.asUser.query(api.territories.getWorldMap, { kingdomId: kA.kingdomId });
+    // 4. Usuario de Reino A consultando su propio reino: capital B no descubierta permanece oculta
     const ownCompact = await kA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: kA.kingdomId });
 
-    expect(ownFull.exploredCount).toBe(ownCompact.exploredCount);
-    expect(ownFull.kingdomLegend).toEqual(ownCompact.kingdomLegend);
-    expect(ownFull.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(false);
-
-    const capBFull = ownFull.cells.find((c) => c.cellId === capitalB);
-    expect(capBFull?.state).toBe("fog");
-    expect(capBFull?.terrain).toBe("desconocido");
-    expect(capBFull?.ownerKingdomId).toBeNull();
-    expect(capBFull?.isHome).toBe(false);
+    expect(ownCompact.totalCells).toBe(30301);
+    expect(ownCompact.visibleCells.length).toBeLessThan(30301); // Solo conocidas/frontera
+    expect(ownCompact.exploredCount).toBe(7); // Capital + 6 vecinos iniciales
+    expect(ownCompact.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(false);
     expect(ownCompact.visibleCells.find((c) => c.cellId === capitalB)).toBeUndefined();
 
     // 5. [P0 niebla] El espionaje NO descubre: sin descubrimiento previo se rechaza;
@@ -758,23 +748,17 @@ describe("Fase 3 — Bloque D: Privacidad del mapa, orden de autorización y equ
     });
     expect(spyReport.success).toBe(true);
 
-    const afterSpyFull = await kA.asUser.query(api.territories.getWorldMap, { kingdomId: kA.kingdomId });
     const afterSpyCompact = await kA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: kA.kingdomId });
 
-    expect(afterSpyFull.exploredCount).toBe(afterSpyCompact.exploredCount);
-    expect(afterSpyFull.kingdomLegend).toEqual(afterSpyCompact.kingdomLegend);
-    expect(afterSpyFull.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(true);
+    expect(afterSpyCompact.exploredCount).toBe(8); // 7 iniciales + capital B cartografiada
+    expect(afterSpyCompact.kingdomLegend.some((k) => k.id === String(kB.kingdomId))).toBe(true);
 
-    const revealedFull = afterSpyFull.cells.find((c) => c.cellId === capitalB);
     const revealedCompact = afterSpyCompact.visibleCells.find((c) => c.cellId === capitalB);
-    expect(revealedFull?.state).toBe("explored");
-    expect(revealedFull?.ownerKingdomId).toBe(kB.kingdomId);
-    expect(revealedFull?.isHome).toBe(true);
     expect(revealedCompact?.state).toBe("explored");
     expect(revealedCompact?.ownerKingdomId).toBe(kB.kingdomId);
     expect(revealedCompact?.isHome).toBe(true);
-    expect(revealedCompact?.terrain).toBe(revealedFull?.terrain);
-    expect(revealedCompact?.ownerName).toBe(revealedFull?.ownerName);
-    expect(revealedCompact?.ownerColor).toBe(revealedFull?.ownerColor);
+    expect(revealedCompact?.terrain).not.toBe("desconocido");
+    expect(revealedCompact?.ownerName).toBe("Reino B");
+    expect(revealedCompact?.ownerColor).toBeTruthy();
   });
 });

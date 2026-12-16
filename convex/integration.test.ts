@@ -648,12 +648,12 @@ describe("Exploración del mapa y territorios libres (P22, P49)", () => {
       await ctx.db.insert("armyUnits", { kingdomId, unitType: "espia", level: 1, count: 2, isSpy: true });
     });
 
-    const mapBefore = await asUser.query(api.territories.getWorldMap, { kingdomId });
+    const mapBefore = await asUser.query(api.territories.getWorldMapCompact, { kingdomId });
     expect(mapBefore.exploredCount).toBe(7); // Capital + 6 vecinos iniciales
     const [hq, hr] = mapBefore.homeTerritoryId!.split(",").map(Number);
     const targetCellId = `${hq + 1},${hr + 1}`;
 
-    const target = mapBefore.cells.find((c) => c.cellId === targetCellId)!;
+    const target = mapBefore.visibleCells.find((c) => c.cellId === targetCellId)!;
     expect(target.state).toBe("fog");
     expect(target.canExplore).toBe(true);
 
@@ -676,8 +676,8 @@ describe("Exploración del mapa y territorios libres (P22, P49)", () => {
     expect(armyDuring.spies.active).toBe(1);
     expect(armyDuring.spies.busy).toBe(1);
 
-    const mapDuring = await asUser.query(api.territories.getWorldMap, { kingdomId });
-    const cellDuring = mapDuring.cells.find((c) => c.cellId === targetCellId);
+    const mapDuring = await asUser.query(api.territories.getWorldMapCompact, { kingdomId });
+    const cellDuring = mapDuring.visibleCells.find((c) => c.cellId === targetCellId);
     expect(cellDuring?.state).toBe("exploring");
     expect(mapDuring.activeExpeditions).toHaveLength(1);
 
@@ -685,8 +685,8 @@ describe("Exploración del mapa y territorios libres (P22, P49)", () => {
     vi.setSystemTime(started.completesAt + 1000);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-    const mapAfter = await asUser.query(api.territories.getWorldMap, { kingdomId });
-    const cellAfter = mapAfter.cells.find((c) => c.cellId === targetCellId);
+    const mapAfter = await asUser.query(api.territories.getWorldMapCompact, { kingdomId });
+    const cellAfter = mapAfter.visibleCells.find((c) => c.cellId === targetCellId);
     expect(cellAfter?.state).toBe("explored");
     expect(cellAfter?.terrain).not.toBe("desconocido");
     expect(mapAfter.exploredCount).toBe(8);
@@ -727,7 +727,7 @@ describe("Exploración del mapa y territorios libres (P22, P49)", () => {
     expect(armyAfter.spies.active).toBe(2);
     expect(armyAfter.spies.busy).toBe(0);
 
-    const mapAfter = await asUser.query(api.territories.getWorldMap, { kingdomId });
+    const mapAfter = await asUser.query(api.territories.getWorldMapCompact, { kingdomId });
     expect(mapAfter.activeExpeditions).toHaveLength(0);
   });
 
@@ -1043,24 +1043,25 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
     })).rejects.toThrow(/Parlamento/);
   }, 15000);
 
-  test("seguridad getWorldMap: prohíbe espiar la niebla de guerra de otro reino", async () => {
+  test("seguridad getWorldMapCompact: prohíbe espiar la niebla de guerra de otro reino", async () => {
     const t = createTestBackend();
     const userA = await foundKingdom(t, "user-map-a", "Reino A");
     const userB = await foundKingdom(t, "user-map-b", "Reino B");
 
     // 1. Un usuario no puede consultar la niebla de guerra ni expediciones de un reino ajeno
     await expect(
-      userA.asUser.query(api.territories.getWorldMap, { kingdomId: userB.kingdomId })
+      userA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: userB.kingdomId })
     ).rejects.toThrow("No autorizado: solo puede consultar la niebla de guerra de su propio reino.");
 
     // 2. Un usuario sí puede consultar su propia niebla de guerra
-    const ownMap = await userA.asUser.query(api.territories.getWorldMap, { kingdomId: userA.kingdomId });
-    expect(ownMap.cells.length).toBe(30301);
+    const ownMap = await userA.asUser.query(api.territories.getWorldMapCompact, { kingdomId: userA.kingdomId });
+    expect(ownMap.totalCells).toBe(30301);
+    expect(ownMap.visibleCells.length).toBeLessThan(30301); // Solo celdas conocidas/frontera, no todo el mundo
     expect(ownMap.exploredCount).toBe(7);
   });
 
   // PRUEBA 2: Mapa del reino demo por invitado anónimo en modo solo lectura
-  test("seguridad getWorldMap: invitado anónimo puede consultar el mapa del reino demo en modo solo lectura", async () => {
+  test("seguridad getWorldMapCompact: invitado anónimo puede consultar el mapa del reino demo en modo solo lectura", async () => {
     const t = createTestBackend();
     // 1. Configurar el reino demo de forma directa en base de datos sin ejecutar mutaciones
     const demoKingdomId = await t.run(async (ctx) => {
@@ -1079,18 +1080,18 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
     });
 
     // 2. Consulta anónima (sin sesión ni autenticación)
-    const demoMap = await t.query(api.territories.getWorldMap, { kingdomId: demoKingdomId });
+    const demoMap = await t.query(api.territories.getWorldMapCompact, { kingdomId: demoKingdomId });
     expect(demoMap).toBeDefined();
     expect(demoMap.radius).toBe(100);
     expect(demoMap.totalCells).toBe(30301);
-    expect(demoMap.cells).toHaveLength(30301);
+    expect(demoMap.visibleCells.length).toBeLessThan(30301); // Solo celdas conocidas/frontera, no todo el mundo
     expect(demoMap.exploredCount).toBe(7); // Capital y sus 6 vecinos iniciales
     const expectedDemoHome = `${CIVILIZATION_ZONES.ingleses.q},${CIVILIZATION_ZONES.ingleses.r}`;
     expect(demoMap.homeTerritoryId).toBe(expectedDemoHome);
     expect(demoMap.activeExpeditions).toEqual([]);
 
     // Comprobar la celda capital del reino demo
-    const homeCell = demoMap.cells.find((c) => c.cellId === expectedDemoHome);
+    const homeCell = demoMap.visibleCells.find((c) => c.cellId === expectedDemoHome);
     expect(homeCell).toBeDefined();
     expect(homeCell?.state).toBe("owned");
     expect(homeCell?.isHome).toBe(true);
@@ -1098,7 +1099,7 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
   });
 
   // PRUEBA 3: Mapa global neutral sin exponer datos privados de ningún reino
-  test("seguridad getWorldMap: consulta neutral sin kingdomId no expone datos privados de ningún reino", async () => {
+  test("seguridad getWorldMapCompact: consulta neutral sin kingdomId no expone datos privados de ningún reino", async () => {
     const t = createTestBackend();
     // 1. Crear un reino privado con reclamaciones pendientes y expedición activa
     const { asUser, kingdomId } = await foundKingdom(t, "user-priv-map", "Reino Privado");
@@ -1111,21 +1112,17 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
     await asUser.mutation(api.territories.startExploration, { kingdomId, cellId: `${hq + 1},${hr + 1}` });
 
     // 2. Consulta global pública/neutral (sin kingdomId)
-    const publicMap = await t.query(api.territories.getWorldMap, {});
+    const publicMap = await t.query(api.territories.getWorldMapCompact, {});
 
     // Comprobar que no se filtran expediciones privadas, reclamaciones ni territorio principal
     expect(publicMap.activeExpeditions).toHaveLength(0);
     expect(publicMap.pendingClaims).toBe(0);
     expect(publicMap.homeTerritoryId).toBeNull();
     expect(publicMap.totalCells).toBe(30301);
-    expect(publicMap.cells).toHaveLength(30301);
-
-    // Comprobar exhaustivamente cada una de las 331 celdas devueltas
-    for (const cell of publicMap.cells) {
-      expect(cell.canExplore).toBe(false);
-      expect(cell.explorationPlan).toBeNull();
-      expect(cell.expedition).toBeNull();
-    }
+    expect(publicMap.visibleCells).toEqual([]); // Sin reino no se devuelve ninguna celda
+    expect(publicMap.activeMarches).toHaveLength(0);
+    expect(publicMap.kingdomLegend).toEqual([]);
+    expect(publicMap.exploredCount).toBe(0);
   });
 
   test("seguridad military:trainUnits: bloquea reinos ajenos y no permite inyección de reglas arbitrarias", async () => {
