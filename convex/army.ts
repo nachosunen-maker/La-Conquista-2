@@ -2,6 +2,9 @@
  * LA CONQUISTA — EJÉRCITO Y ENTRENAMIENTO (Bloque B)
  * Fuente única de verdad de tropas: tabla armyUnits (D-11). La tabla heredada
  * 'Armyunits' se migra al leerla desde una mutación y se retira tras migrar (D-15).
+ * [Fase 5 eficiencia 2026-12-16] El backup real (2026-11-12) ya no contiene
+ * 'Armyunits', así que las lecturas reactivas ya no la escanean; la migración
+ * al actuar (readArmyUnitsWithMigration) queda como red de seguridad.
  */
 import { internal } from "./_generated/api";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -23,7 +26,6 @@ import {
   isSpyUnitDoc,
   normalizeUnitType,
   planArmyUnitsMigration,
-  reconcileArmyUnitDocs,
   summarizeArmy,
   trainingCostsFor,
   trainingDurationMs,
@@ -60,22 +62,19 @@ import {
 } from "./battleRules";
 import { hasFrozenBattle } from "./challengeRules";
 
-/** Lectura de solo consulta: reconcilia armyUnits con la tabla heredada sin escribir ni duplicar registros ya migrados. */
+/**
+ * Lectura de solo consulta (camino caliente reactivo): solo armyUnits canónica.
+ * [Fase 5 eficiencia 2026-12-16] Ya no escanea la tabla heredada 'Armyunits':
+ * el backup real no la contiene y escanearla metía la tabla entera en el
+ * conjunto de lectura reactivo de getKingdomFull/getArmyState/listRivals.
+ * Si apareciera un registro heredado, se migra en la primera mutación que
+ * use readArmyUnitsWithMigration, como hasta ahora.
+ */
 export async function readArmyUnitDocs(ctx: QueryCtx | MutationCtx, kingdomId: Id<"kingdoms">): Promise<any[]> {
-  const canonical = await ctx.db
+  return ctx.db
     .query("armyUnits")
     .withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId))
     .collect();
-  let legacy: any[] = [];
-  try {
-    legacy = await (ctx.db as any)
-      .query("Armyunits")
-      .filter((q: any) => q.eq(q.field("kingdomId"), kingdomId))
-      .collect();
-  } catch {
-    legacy = [];
-  }
-  return reconcileArmyUnitDocs(canonical, legacy);
 }
 
 /**
@@ -971,9 +970,10 @@ export const launchAttack = mutation({
   handler: async (ctx, args) => {
     const { kingdom, userId } = await requireOwner(ctx, args.kingdomId);
     if (kingdom.userId === "guest_g9ai8cz") throw new Error("El reino demo no puede lanzar ataques.");
+    // [Fase 5 eficiencia] Solo desafíos FROZEN vía índice compuesto, sin historial.
     const [outgoingChallenges, incomingChallenges] = await Promise.all([
-      ctx.db.query("challenges").withIndex("by_challenger", (q) => q.eq("challengerKingdomId", args.kingdomId)).collect(),
-      ctx.db.query("challenges").withIndex("by_target", (q) => q.eq("targetKingdomId", args.kingdomId)).collect(),
+      ctx.db.query("challenges").withIndex("by_challenger_and_status", (q) => q.eq("challengerKingdomId", args.kingdomId).eq("status", "FROZEN")).collect(),
+      ctx.db.query("challenges").withIndex("by_target_and_status", (q) => q.eq("targetKingdomId", args.kingdomId).eq("status", "FROZEN")).collect(),
     ]);
     if (hasFrozenBattle(args.kingdomId, [...outgoingChallenges, ...incomingChallenges])) {
       throw new ConvexError("Tu contingente está congelado para una batalla del Parlamento; espera a que se resuelva antes de enviar marchas.");

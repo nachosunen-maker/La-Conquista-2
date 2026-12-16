@@ -1005,8 +1005,7 @@ async function executeWorldMapCompactQuery(
     readCompletedTechnologyIds(ctx, kingdomId),
     ctx.db
       .query("armyMarches")
-      .withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId))
-      .filter((q) => q.eq(q.field("status"), "marchando"))
+      .withIndex("by_kingdom_and_status", (q) => q.eq("kingdomId", kingdomId).eq("status", "marchando"))
       .collect(),
   ]);
 
@@ -1340,8 +1339,7 @@ async function runKingdomSpawnAuditReadOnly(ctx: QueryCtx | MutationCtx) {
         ctx.db.query("territories").withIndex("by_owner", (q) => q.eq("ownerKingdomId", k._id)).collect(),
         ctx.db
           .query("armyMarches")
-          .withIndex("by_kingdom", (q) => q.eq("kingdomId", k._id))
-          .filter((q) => q.eq(q.field("status"), "marchando"))
+          .withIndex("by_kingdom_and_status", (q) => q.eq("kingdomId", k._id).eq("status", "marchando"))
           .collect(),
         ctx.db.query("challenges").withIndex("by_challenger", (q) => q.eq("challengerKingdomId", k._id)).collect(),
         ctx.db.query("challenges").withIndex("by_target", (q) => q.eq("targetKingdomId", k._id)).collect(),

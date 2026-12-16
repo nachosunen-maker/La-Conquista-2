@@ -229,7 +229,7 @@ interface SettlementSummary {
 
 const setRestPolicyMutation = makeFunctionReference<"mutation">("economy:setRestPolicy");
 
-const getParliamentBadgeQuery = makeFunctionReference<"query">("parliament:getParliament");
+const getParliamentBadgeQuery = makeFunctionReference<"query">("parliament:getParliamentBadge");
 const bootstrapInitialBuildingsMutation = makeFunctionReference<"mutation">("kingdoms:bootstrapInitialBuildings");
 const ensureMyHomeTerritoryMutation = makeFunctionReference<"mutation">("territories:ensureMyHomeTerritory");
 

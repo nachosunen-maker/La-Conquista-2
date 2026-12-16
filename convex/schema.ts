@@ -266,7 +266,10 @@ export default defineSchema({
       cancelledAt: v.optional(v.number()),
       cancelReason: v.optional(v.string()),
       unitsRefundedAt: v.optional(v.number()),
-    }).index("by_kingdom", ["kingdomId"]),
+    })
+      .index("by_kingdom", ["kingdomId"])
+      // [Fase 5 eficiencia 2026-12-16] Marchas activas sin leer el historial.
+      .index("by_kingdom_and_status", ["kingdomId", "status"]),
 
     // [2026-12-14] Ciudades adicionales fundadas con caravana (la capital sigue en kingdoms/territories).
     cities: defineTable({
@@ -334,7 +337,11 @@ export default defineSchema({
       messages: v.optional(v.array(v.object({ fromKingdomId: v.id("kingdoms"), messageId: v.string(), at: v.number() }))),
     })
       .index("by_challenger", ["challengerKingdomId"])
-      .index("by_target", ["targetKingdomId"]),
+      .index("by_target", ["targetKingdomId"])
+      // [Fase 5 eficiencia 2026-12-16] Insignia (PENDING entrantes) y
+      // comprobación de batalla congelada (FROZEN) sin leer el historial.
+      .index("by_challenger_and_status", ["challengerKingdomId", "status"])
+      .index("by_target_and_status", ["targetKingdomId", "status"]),
 
     // Informes de batalla (Bloque F, P43). Nombre de tabla confirmado con mayúscula.
     Battle: defineTable({

@@ -97,8 +97,12 @@ async function applyRejectionPenalty(
 
 /** Bloquea otras salidas militares mientras el contingente parlamentario está congelado. */
 export async function assertNoFrozenBattle(ctx: QueryCtx | MutationCtx, kingdomId: Id<"kingdoms">): Promise<void> {
-  const challenges = await readKingdomChallenges(ctx, kingdomId);
-  if (hasFrozenBattle(kingdomId, challenges.map(challengeSummary))) {
+  // [Fase 5 eficiencia] Solo desafíos FROZEN vía índice compuesto, sin historial.
+  const [outgoing, incoming] = await Promise.all([
+    ctx.db.query("challenges").withIndex("by_challenger_and_status", (q) => q.eq("challengerKingdomId", kingdomId).eq("status", "FROZEN")).collect(),
+    ctx.db.query("challenges").withIndex("by_target_and_status", (q) => q.eq("targetKingdomId", kingdomId).eq("status", "FROZEN")).collect(),
+  ]);
+  if (hasFrozenBattle(kingdomId, [...outgoing, ...incoming].map(challengeSummary))) {
     throw new Error("Tu contingente está congelado para una batalla del Parlamento; espera a que se resuelva.");
   }
 }
@@ -181,6 +185,29 @@ export const getParliament = query({
           messages: (c.messages ?? []).map((m) => ({ ...m, text: predefinedMessageText(m.messageId) ?? m.messageId })),
         })),
     };
+  },
+});
+
+/**
+ * [Fase 5 eficiencia 2026-12-16] Insignia del Parlamento sin suscribir el
+ * historial completo: solo desafíos PENDING entrantes vía índice compuesto.
+ * getParliament sigue devolviendo badgeCount para el panel abierto.
+ */
+export const getParliamentBadge = query({
+  args: { kingdomId: v.id("kingdoms") },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const kingdom = await ctx.db.get(args.kingdomId);
+    if (!kingdom) throw new Error("Reino no encontrado.");
+    const isDemoRead = kingdom.userId === "guest_g9ai8cz";
+    if (!isDemoRead && !isKingdomOwner(kingdom.userId, identity?.subject)) {
+      throw new Error("No autorizado: solo puede consultar su propio reino.");
+    }
+    const pendingIncoming = await ctx.db
+      .query("challenges")
+      .withIndex("by_target_and_status", (q) => q.eq("targetKingdomId", args.kingdomId).eq("status", "PENDING"))
+      .collect();
+    return { badgeCount: pendingIncoming.length };
   },
 });
 

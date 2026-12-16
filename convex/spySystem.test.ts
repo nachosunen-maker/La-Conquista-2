@@ -341,9 +341,11 @@ describe("Sistema de Reclutamiento y Gestión de Espías", () => {
       });
     });
 
-    // Lectura de solo consulta debe contabilizar ambos espías sin mezclar con infantería
+    // [Fase 5 eficiencia] La lectura reactiva ya no escanea 'Armyunits' (el
+    // backup real no la contiene): los heredados se hacen visibles al migrar
+    // en la primera mutación, no antes.
     const beforeState = await asUser.query(api.army.getArmyState, { kingdomId });
-    expect(beforeState.spies.active).toBe(2);
+    expect(beforeState.spies.active).toBe(0);
     expect(beforeState.summary.byType.infanteria.active).toBe(0);
     expect(beforeState.summary.totalActive).toBe(0);
 
@@ -595,9 +597,10 @@ describe("Migración y reconciliación determinista Armyunits -> armyUnits (Caso
       })
     );
 
-    // Antes de migrar: getArmyState ya refleja exactamente 3 espías
+    // [Fase 5 eficiencia] Antes de migrar, la lectura reactiva no escanea
+    // 'Armyunits': los 3 espías heredados aparecen al migrar, no antes.
     const stateBefore = await asUser.query(api.army.getArmyState, { kingdomId });
-    expect(stateBefore.spies.active).toBe(3);
+    expect(stateBefore.spies.active).toBe(0);
 
     // Ejecutar migración transaccional
     const migrated = await t.run(async (ctx) => readArmyUnitsWithMigration(ctx as any, kingdomId));
@@ -680,9 +683,10 @@ describe("Migración y reconciliación determinista Armyunits -> armyUnits (Caso
       return { dupLegacyId: dupId, distinctLegacyId: distId, ambiguousLegacyId: ambId };
     });
 
-    // Lectura previa (solo consulta): debe contar 2 (canónico) + 1 (distinto nv2) + 1 (ambiguo nv1) = 4, NO 6
+    // [Fase 5 eficiencia] Lectura previa: solo el canónico (2); los heredados
+    // distinto y ambiguo se suman al migrar hasta 4, sin doble conteo.
     const beforeState = await asUser.query(api.army.getArmyState, { kingdomId });
-    expect(beforeState.spies.active).toBe(4);
+    expect(beforeState.spies.active).toBe(2);
 
     // Ejecutar migración
     const after = await t.run(async (ctx) => readArmyUnitsWithMigration(ctx as any, kingdomId));
@@ -843,7 +847,8 @@ describe("Migración y reconciliación determinista Armyunits -> armyUnits (Caso
     await t.run(async (ctx) => readArmyUnitsWithMigration(ctx as any, kingdomId));
     const stateAfter = await asUser.query(api.army.getArmyState, { kingdomId });
 
-    expect(stateBefore.spies.active).toBe(2);
+    // [Fase 5 eficiencia] Antes solo se ve el canónico (1); tras migrar, 2.
+    expect(stateBefore.spies.active).toBe(1);
     expect(stateAfter.spies.active).toBe(2);
     expect(stateAfter.spies.capacity).toBe(3);
     expect(stateAfter.spies.busy).toBe(0);
@@ -1033,9 +1038,10 @@ describe("Defecto 1 — Verificación segura de procedencia en migración (nunca
       })
     );
 
-    // Antes de migrar: no debe omitirse por tener migrated: true sin respaldo canónico
+    // [Fase 5 eficiencia] Antes de migrar no se ve en lectura reactiva; la
+    // migración no debe omitirlo por tener migrated: true sin respaldo.
     const before = await asUser.query(api.army.getArmyState, { kingdomId });
-    expect(before.spies.active).toBe(3);
+    expect(before.spies.active).toBe(0);
 
     const after = await t.run(async (ctx) => readArmyUnitsWithMigration(ctx as any, kingdomId));
     expect(after).toHaveLength(1);
@@ -1914,11 +1920,12 @@ describe("Protección integral de registros heredados: validación de todos los 
       return saved;
     });
 
-    // Verificar coherencia antes de migrar: readArmyUnitDocs (reconcileArmyUnitDocs) solo ve los 2 válidos
+    // [Fase 5 eficiencia] Antes de migrar, la lectura reactiva no ve heredados
+    // (ni válidos ni en cuarentena); tras la migración, afterState sí los ve.
     const beforeState = await asUser.query(api.army.getArmyState, { kingdomId });
-    expect(beforeState.spies.active).toBe(2);
+    expect(beforeState.spies.active).toBe(0);
     expect(beforeState.summary.totalActive).toBe(0);
-    expect(beforeState.summary.totalWounded).toBe(5);
+    expect(beforeState.summary.totalWounded).toBe(0);
 
     // Primera ejecución real de la migración
     const pass1 = await t.run(async (ctx) => readArmyUnitsWithMigration(ctx as any, kingdomId));
