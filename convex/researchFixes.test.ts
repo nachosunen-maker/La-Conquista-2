@@ -454,7 +454,7 @@ describe("§2.4 y §2.5 — Paridad bonifiedDurationSeconds/durationMs, inmutabi
     await seedCompletedTechs(t, kingdomId, ["educ_1", "educ_2", "educ_3", "educ_4", "educ_5", "educ_6", "construction_3"]);
 
     const catalogBefore = await asUser.query(api.technologies.getTechnologies, { kingdomId });
-    const agri1Entry = catalogBefore.catalog.find((c: any) => c.id === "agri_1");
+    const agri1Entry = catalogBefore.catalogStates.find((c: any) => c.id === "agri_1");
     expect(agri1Entry).toBeDefined();
 
     // Cálculo manual: agri_1 base = 30 s; 30 * (0.66 * 0.90) = 17.82 -> ceil = 18 s -> 18.000 ms
@@ -677,8 +677,8 @@ describe("§4 — Normalización de LEGACY_TECHNOLOGY_IDS y LEGACY_CIVILIZATION_
     await seedCompletedTechs(t, kMasais.kingdomId, ["tech_civ_keniatas"]);
 
     const techRes = await kMasais.asUser.query(api.technologies.getTechnologies, { kingdomId: kMasais.kingdomId });
-    const baseMasai = techRes.catalog.find((c: any) => c.id === "tech_civ_masais");
-    const sucMasaiA = techRes.catalog.find((c: any) => c.id === "tech_civ_masais_a");
+    const baseMasai = techRes.catalogStates.find((c: any) => c.id === "tech_civ_masais");
+    const sucMasaiA = techRes.catalogStates.find((c: any) => c.id === "tech_civ_masais_a");
     expect(baseMasai?.status).toBe("completed");
     expect(sucMasaiA?.status).toBe("available");
     expect(Math.abs(techRes.modifiers.marchFatigueReduction - 0.25) < 1e-9).toBe(true);
@@ -708,11 +708,11 @@ describe("§4 — Normalización de LEGACY_TECHNOLOGY_IDS y LEGACY_CIVILIZATION_
 
     const navCatalog = await kNavajos.asUser.query(api.technologies.getTechnologies, { kingdomId: kNavajos.kingdomId });
     expect(navCatalog.researching[0].technologyId).toBe("tech_civ_navajos");
-    expect(navCatalog.catalog.find((c: any) => c.id === "tech_civ_navajos")?.status).toBe("researching");
+    expect(navCatalog.catalogStates.find((c: any) => c.id === "tech_civ_navajos")?.status).toBe("researching");
 
     await t.mutation(internal.technologies.completeResearch, { progressId: legacyProgressId! });
     const navAfter = await kNavajos.asUser.query(api.technologies.getTechnologies, { kingdomId: kNavajos.kingdomId });
-    expect(navAfter.catalog.find((c: any) => c.id === "tech_civ_navajos")?.status).toBe("completed");
+    expect(navAfter.catalogStates.find((c: any) => c.id === "tech_civ_navajos")?.status).toBe("completed");
     expect(navAfter.modifiers.marchFatigueReduction).toBeCloseTo(0.20, 9);
   });
 });
@@ -737,10 +737,13 @@ describe("§5 — Aislamiento estricto por civilizationRequirement para las 12 c
       await asUser.mutation(api.economy.settleKingdomEconomy, { kingdomId });
 
       const res = await asUser.query(api.technologies.getTechnologies, { kingdomId });
-      expect(res.catalog).toHaveLength(123);
+      expect(res.catalogStates).toHaveLength(123);
+      expect(res.advancedCatalog).toEqual([]);
 
-      const ownExclusives = res.catalog.filter((c: any) => c.civilizationRequirement === civ.id);
-      const foreignExclusives = res.catalog.filter(
+      const visibleIds = new Set(res.catalogStates.map((c: any) => c.id));
+      const visibleCatalog = TECHNOLOGIES.filter((c: any) => visibleIds.has(c.id));
+      const ownExclusives = visibleCatalog.filter((c: any) => c.civilizationRequirement === civ.id);
+      const foreignExclusives = visibleCatalog.filter(
         (c: any) => c.civilizationRequirement && c.civilizationRequirement !== civ.id
       );
       expect(ownExclusives).toHaveLength(7);
@@ -768,8 +771,11 @@ describe("§5 — Aislamiento estricto por civilizationRequirement para las 12 c
     });
     const asNoCiv = t.withIdentity({ subject: "u-nociv", tokenIdentifier: "https://test.auth|u-nociv", issuer: "https://test.auth" });
     const noCivCatalog = await asNoCiv.query(api.technologies.getTechnologies, { kingdomId: noCivKingdomId });
-    expect(noCivCatalog.catalog).toHaveLength(116);
-    expect(noCivCatalog.catalog.every((c: any) => !c.civilizationRequirement)).toBe(true);
+    expect(noCivCatalog.catalogStates).toHaveLength(116);
+    expect(
+      TECHNOLOGIES.filter((c: any) => noCivCatalog.catalogStates.some((s: any) => s.id === c.id))
+        .every((c: any) => !c.civilizationRequirement)
+    ).toBe(true);
 
     // Consulta individual directa + tecnología exclusiva en rama distinta de "civilizacion"
     expect(getVisibleTechnologyForCivilization("tech_civ_chinos", "romanos")).toBeNull();
@@ -1023,7 +1029,7 @@ describe("§7 — Ampliación de 56 tecnologías (191 totales), niveles 6–8, 3
     const initialCatalog = await asUser.query(api.technologies.getTechnologies, { kingdomId });
     expect(initialCatalog.slots).toBe(3);
     expect(initialCatalog.slotsFree).toBe(3);
-    expect(initialCatalog.catalog).toHaveLength(123);
+    expect(initialCatalog.catalogStates).toHaveLength(123);
 
     // Iniciar 3 tecnologías simultáneas en Universidad nivel 8 (mining_10 nv6, siege_1 nv6, tech_civ_romanos_d nv6)
     const r1 = await asUser.mutation(api.technologies.researchTechnology, { kingdomId, techType: "mining_10" });

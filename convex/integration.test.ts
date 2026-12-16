@@ -299,7 +299,7 @@ describe("Investigación (Bloque C)", () => {
     const after = await asUser.query(api.technologies.getTechnologies, { kingdomId });
     expect(after.researching).toHaveLength(0);
     expect(after.modifiers.agricultureProduction).toBeCloseTo(1.05, 9);
-    expect(after.catalog.find((tech: any) => tech.id === "agri_1")?.status).toBe("completed");
+    expect(after.catalogStates.find((tech: any) => tech.id === "agri_1")?.status).toBe("completed");
   });
 });
 

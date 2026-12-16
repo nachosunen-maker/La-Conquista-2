@@ -539,30 +539,58 @@ export async function readKnownCellIds(
  */
 export async function readDiscoveredKingdomIds(
   ctx: QueryCtx | MutationCtx,
-  kingdomId: Id<"kingdoms">
+  kingdomId: Id<"kingdoms">,
+  knownKingdoms?: ReadonlyArray<Doc<"kingdoms">>
 ): Promise<Set<Id<"kingdoms">>> {
   const knownCellIds = await readKnownCellIds(ctx, kingdomId);
   if (knownCellIds.size === 0) return new Set();
 
-  const allKingdoms = await ctx.db.query("kingdoms").collect();
   const discovered = new Set<Id<"kingdoms">>();
 
-  await Promise.all(
-    allKingdoms.map(async (k) => {
-      if (k._id === kingdomId) return;
-      if (k.homeTerritoryId && knownCellIds.has(k.homeTerritoryId)) {
-        discovered.add(k._id);
-        return;
-      }
-      const owned = await ctx.db
+  // [2026-12-16 Eficiencia fase 2] Misma semántica, lectura acotada a lo
+  // conocido: antes se recogían los territorios de TODOS los reinos
+  // (~2.500 documentos con 50 reinos) en cada llamada. Ahora se agrupan
+  // las casillas conocidas por columna axial `q` y se consulta cada
+  // columna por el índice `by_q_r` con su rango [rMin, rMax] (la misma
+  // técnica del mapa compacto), descartando lo no conocido.
+  const columns = new Map<number, { rMin: number; rMax: number }>();
+  for (const id of knownCellIds) {
+    const coord = parseCellId(id);
+    if (!coord) continue;
+    const col = columns.get(coord.q);
+    if (!col) columns.set(coord.q, { rMin: coord.r, rMax: coord.r });
+    else {
+      col.rMin = Math.min(col.rMin, coord.r);
+      col.rMax = Math.max(col.rMax, coord.r);
+    }
+  }
+  const columnDocs = await Promise.all(
+    Array.from(columns.entries()).map(([q, col]) =>
+      ctx.db
         .query("territories")
-        .withIndex("by_owner", (q) => q.eq("ownerKingdomId", k._id))
-        .collect();
-      if (owned.some((c) => knownCellIds.has(c.cellId))) {
-        discovered.add(k._id);
-      }
-    })
+        .withIndex("by_q_r", (idx) => idx.eq("q", q).gte("r", col.rMin).lte("r", col.rMax))
+        .collect()
+    )
   );
+  for (const docs of columnDocs) {
+    for (const doc of docs) {
+      if (!knownCellIds.has(doc.cellId)) continue;
+      if (doc.ownerKingdomId && doc.ownerKingdomId !== kingdomId) {
+        discovered.add(doc.ownerKingdomId);
+      }
+    }
+  }
+
+  // La capital conocida descubre al reino aunque su documento de territorio
+  // no exista o haya cambiado de manos (semántica original). La tabla de
+  // reinos es pequeña y los llamadores ya la recogen para clasificar/rivales.
+  const allKingdoms = knownKingdoms ?? (await ctx.db.query("kingdoms").collect());
+  for (const k of allKingdoms) {
+    if (k._id === kingdomId) continue;
+    if (k.homeTerritoryId && knownCellIds.has(k.homeTerritoryId)) {
+      discovered.add(k._id);
+    }
+  }
 
   return discovered;
 }

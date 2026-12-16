@@ -140,16 +140,17 @@ describe("Árbol secreto: desbloqueo y no-filtración", () => {
     const t = convexTest(schema, modules);
     const { asUser, kingdomId } = await foundKingdom(t, "u-secret");
     const before = await asUser.query(api.technologies.getTechnologies, { kingdomId });
-    expect(before.catalog).toHaveLength(123);
-    expect(before.catalog.some((c: any) => c.secret)).toBe(false);
+    expect(before.catalogStates).toHaveLength(123);
+    expect(before.advancedCatalog).toEqual([]);
     expect(JSON.stringify(before)).not.toContain("secreta_");
     expect(before.advancedResearchUnlocked).toBe(false);
 
     await seedCompleted(t, kingdomId, baseVisibleTechnologiesForCivilization("romanos").map((x) => x.id));
     const after = await asUser.query(api.technologies.getTechnologies, { kingdomId });
     expect(after.advancedResearchUnlocked).toBe(true);
-    expect(after.catalog).toHaveLength(183);
-    expect(after.catalog.filter((c: any) => c.secret)).toHaveLength(60);
+    expect(after.catalogStates).toHaveLength(183);
+    expect(after.advancedCatalog).toHaveLength(60);
+    expect(after.advancedCatalog.every((c: any) => c.secret)).toBe(true);
   });
 });
 

@@ -4,7 +4,7 @@ import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { DEMO_USER_ID } from "./kingdomAccess";
-import { EXPLORATION, MAP, MERCENARIES, MILITARY_LEVELS, RESEARCH, RESEARCH_SLOTS_BY_UNIVERSITY, UNITS } from "./balanceConfig";
+import { EXPLORATION, MAP, MERCENARIES, MILITARY_LEVELS, RESEARCH, RESEARCH_SLOTS_BY_UNIVERSITY, TECHNOLOGIES, UNITS } from "./balanceConfig";
 import { applyFormation, emptyComposition, simulateBattle, type BattleSide } from "./battleRules";
 import { getMercenaryType, isSpyUnitDoc, summarizeArmy } from "./armyRules";
 import { classifyArmyUnits } from "./economyAdapter";
@@ -463,9 +463,9 @@ describe("Paquete D y Transversal: Mapa, exploración unificada y tecnologías",
 
     const k = await foundKingdom(t, "user-tech-dur", "Reino Sabio", "griegos");
     const before = await k.asUser.query(api.technologies.getTechnologies, { kingdomId: k.kingdomId });
-    const targetBefore = before.catalog.find((c: any) => c.id === "agri_2");
+    const targetBefore = before.catalogStates.find((c: any) => c.id === "agri_2");
 
-    const techWithResearchDur = before.catalog.find((c: any) => c.effect?.key === "researchDuration");
+    const techWithResearchDur = TECHNOLOGIES.find((c: any) => c.effect?.key === "researchDuration" && before.catalogStates.some((s: any) => s.id === c.id));
     expect(techWithResearchDur).toBeDefined();
     expect(targetBefore).toBeDefined();
 
@@ -478,7 +478,7 @@ describe("Paquete D y Transversal: Mapa, exploración unificada y tecnologías",
       });
     });
     const after = await k.asUser.query(api.technologies.getTechnologies, { kingdomId: k.kingdomId });
-    const targetAfter = after.catalog.find((c: any) => c.id === "agri_2");
+    const targetAfter = after.catalogStates.find((c: any) => c.id === "agri_2");
     expect(targetAfter!.bonifiedDurationSeconds).toBeLessThan(targetBefore!.bonifiedDurationSeconds);
   });
 });

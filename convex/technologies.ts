@@ -102,7 +102,13 @@ export const getTechnologies = query({
             : null,
         };
       }),
-      catalog: filterVisibleTechnologies(FULL_TECHNOLOGIES, kingdom.civilization, completedIds)
+      // [2026-12-16 Eficiencia fase 2] El catálogo visible estático ya no
+      // viaja en cada respuesta (71 KB): el cliente lo lee de balanceConfig
+      // y fusiona estos estados por id. Las entradas completas del árbol
+      // secreto SOLO salen del servidor cuando está desbloqueado, como
+      // antes; antes del desbloqueo no viaja ni un id secreto.
+      civilization: kingdom.civilization ?? null,
+      catalogStates: filterVisibleTechnologies(FULL_TECHNOLOGIES, kingdom.civilization, completedIds)
         .map((technology) => {
           const evaluation = evaluateTechnologyStatus({
             technology,
@@ -119,12 +125,37 @@ export const getTechnologies = query({
           );
 
           return {
-            ...technology,
+            id: technology.id,
             status: evaluation.status,
             blockers: evaluation.blockers,
             bonifiedDurationSeconds,
           };
         }),
+      advancedCatalog: secretUnlocked
+        ? filterVisibleTechnologies(FULL_TECHNOLOGIES, kingdom.civilization, completedIds)
+            .filter((technology) => isSecretTechnology(technology))
+            .map((technology) => {
+              const evaluation = evaluateTechnologyStatus({
+                technology,
+                completedIds,
+                researchingIds,
+                buildingLevels,
+                kingdomCivilization: kingdom.civilization,
+              });
+              const baseDuration = typeof technology.durationSeconds === "number" ? technology.durationSeconds : 60;
+              const { durationSeconds: bonifiedDurationSeconds } = computeResearchDuration(
+                baseDuration,
+                techModifiers.researchDuration,
+                civMultiplier
+              );
+              return {
+                ...technology,
+                status: evaluation.status,
+                blockers: evaluation.blockers,
+                bonifiedDurationSeconds,
+              };
+            })
+        : [],
     };
   },
 });

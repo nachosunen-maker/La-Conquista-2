@@ -195,8 +195,8 @@ export const listRivals = query({
     if (!isDemoRead && !isKingdomOwner(kingdom.userId, identity?.subject)) {
       throw new Error("No autorizado: solo puede consultar su propio reino.");
     }
-    const discoveredKingdomIds = await readDiscoveredKingdomIds(ctx, args.kingdomId);
     const all = await ctx.db.query("kingdoms").collect();
+    const discoveredKingdomIds = await readDiscoveredKingdomIds(ctx, args.kingdomId, all);
     const reports = await ctx.db.query("espionageReports").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect();
     const now = Date.now();
     const myHome = await readHomeCoord(ctx, args.kingdomId);
@@ -732,11 +732,12 @@ export const getLeaderboard = query({
       if (userKingdom) viewerKingdomId = userKingdom._id;
     }
 
+    const allKingdoms = await ctx.db.query("kingdoms").collect();
     const discoveredKingdomIds = viewerKingdomId
-      ? await readDiscoveredKingdomIds(ctx, viewerKingdomId)
+      ? await readDiscoveredKingdomIds(ctx, viewerKingdomId, allKingdoms)
       : new Set<string>();
 
-    const kingdoms = (await ctx.db.query("kingdoms").collect()).filter(
+    const kingdoms = allKingdoms.filter(
       (k) => k.name?.trim() && !isTestOrDemoKingdom({ userId: k.userId, name: k.name, monarchName: k.monarchName })
     );
     const sorted = kingdoms.sort((a, b) => {

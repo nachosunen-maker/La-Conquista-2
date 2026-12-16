@@ -2,6 +2,8 @@ import React from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { makeFunctionReference } from 'convex/server';
 import { GraduationCap, BookOpen } from 'lucide-react';
+import { TECHNOLOGIES } from '../../convex/balanceConfig';
+import { validateCivilizationTechAccess } from '../../convex/civilizationRules';
 import {
   PanelSection,
   ProgressRow,
@@ -63,21 +65,34 @@ interface TechnologiesState {
     explorationCostReduction?: number;
   };
   researching: Array<{ _id: string; technologyId: string; name: string; startedAt?: number; durationMs?: number; costs?: Record<string, number>; progressPercent: number | null; completesAt: number | null }>;
-  catalog: Array<{
+  // [2026-12-16 Eficiencia fase 2] El servidor ya no envía el catálogo
+  // visible entero: manda estados por id y el cliente fusiona con el
+  // catálogo estático de balanceConfig. Las secretas llegan completas en
+  // advancedCatalog solo tras el desbloqueo (nunca van en el bundle).
+  civilization: string | null;
+  catalogStates: Array<{
     id: string;
-    name: string;
-    branch: string;
-    universityLevel: number;
-    costs: Record<string, number>;
-    durationSeconds: number;
-    bonifiedDurationSeconds: number;
-    buildingRequirements: Record<string, number>;
-    technologyRequirements: string[];
-    effect: { key: string; value: number; description: string };
-    secondaryEffects?: Array<{ key: string; value: number }>;
     status: 'locked' | 'available' | 'researching' | 'completed';
     blockers: string[];
+    bonifiedDurationSeconds: number;
   }>;
+  advancedCatalog: CatalogEntry[];
+}
+
+interface CatalogEntry {
+  id: string;
+  name: string;
+  branch: string;
+  universityLevel: number;
+  costs: Record<string, number>;
+  durationSeconds: number;
+  bonifiedDurationSeconds: number;
+  buildingRequirements: Record<string, number>;
+  technologyRequirements: string[];
+  effect: { key: string; value: number; description: string };
+  secondaryEffects?: Array<{ key: string; value: number }>;
+  status: 'locked' | 'available' | 'researching' | 'completed';
+  blockers: string[];
 }
 
 const BRANCH_ORDER = ['economica', 'civil', 'militar', 'inteligencia', 'civilizacion', 'expansion', 'secreta'] as const;
@@ -134,12 +149,34 @@ export function UniversityPanel(props: { kingdomId: string; isOwner: boolean; bu
     return <p className="text-xs text-[#8e816d] italic p-4">Consultando la Universidad en el servidor…</p>;
   }
   const writable = isOwner && state.writable;
+  // Fusión catálogo visible estático + estados del servidor (+ secretas si
+  // el servidor las ha revelado tras el desbloqueo).
+  const stateById = new Map(state.catalogStates.map((entry) => [entry.id, entry]));
+  const catalog: CatalogEntry[] = [
+    ...TECHNOLOGIES
+      .filter((technology) => validateCivilizationTechAccess(technology.civilizationRequirement, state.civilization).allowed)
+      .flatMap((technology) => {
+        const entryState = stateById.get(technology.id);
+        if (!entryState) return [];
+        return [{
+          ...technology,
+          costs: { ...technology.costs },
+          buildingRequirements: { ...technology.buildingRequirements },
+          technologyRequirements: [...technology.technologyRequirements],
+          secondaryEffects: technology.secondaryEffects?.map((e) => ({ ...e })),
+          status: entryState.status,
+          blockers: entryState.blockers,
+          bonifiedDurationSeconds: entryState.bonifiedDurationSeconds,
+        }];
+      }),
+    ...state.advancedCatalog,
+  ];
   const branchCounts = new Map<string, number>();
-  for (const technology of state.catalog) {
+  for (const technology of catalog) {
     branchCounts.set(technology.branch, (branchCounts.get(technology.branch) ?? 0) + 1);
   }
 
-  const filteredCatalog = state.catalog
+  const filteredCatalog = catalog
     .filter((technology) => {
       if (branchFilter !== 'all' && technology.branch !== branchFilter) return false;
       if (statusFilter === 'available') return technology.status === 'available' || technology.status === 'researching';
@@ -150,7 +187,7 @@ export function UniversityPanel(props: { kingdomId: string; isOwner: boolean; bu
     .slice()
     .sort((a, b) => a.universityLevel - b.universityLevel || a.name.localeCompare(b.name, 'es'));
 
-  const byBranch = new Map<string, TechnologiesState['catalog']>();
+  const byBranch = new Map<string, CatalogEntry[]>();
   for (const technology of filteredCatalog) {
     const list = byBranch.get(technology.branch) ?? [];
     list.push(technology);
@@ -161,9 +198,9 @@ export function UniversityPanel(props: { kingdomId: string; isOwner: boolean; bu
     ...[...byBranch.keys()].filter((branch) => !BRANCH_ORDER.includes(branch as (typeof BRANCH_ORDER)[number])),
   ];
 
-  const technologyName = (id: string) => state.catalog.find((t) => t.id === id)?.name ?? id;
+  const technologyName = (id: string) => catalog.find((t) => t.id === id)?.name ?? id;
 
-  const handleResearch = (technology: TechnologiesState['catalog'][number]) =>
+  const handleResearch = (technology: CatalogEntry) =>
     action.run(`research-${technology.id}`, async () => {
       const result = await research({ kingdomId, techType: technology.id });
       if (result && result.success === false) return result;
@@ -253,7 +290,7 @@ export function UniversityPanel(props: { kingdomId: string; isOwner: boolean; bu
               onClick={() => setBranchFilter('all')}
               className={`px-2.5 py-1 rounded border text-[11px] transition-colors ${branchFilter === 'all' ? 'border-[#d4af37] bg-[#2a1f10] text-[#f0e8d4]' : 'border-[#2b2419] bg-[#14110d] text-[#9b8e78] hover:text-[#e6ded0]'}`}
             >
-              Todas ({state.catalog.length})
+              Todas ({catalog.length})
             </button>
             {BRANCH_ORDER.filter((b) => branchCounts.has(b)).map((branch) => (
               <button

@@ -302,7 +302,7 @@ describe("Corrección 2 — Ranuras de investigación por nivel de Universidad (
     const r2 = await k.asUser.mutation(api.technologies.researchTechnology, { kingdomId: k.kingdomId, techType: secondTech });
     expect(r2.success).toBe(true);
 
-    const thirdTech = stateU3.catalog.find(
+    const thirdTech = stateU3.catalogStates.find(
       (c: any) => c.status === "available" && c.id !== "agri_1" && c.id !== "mining_1"
     );
     expect(thirdTech).toBeDefined();
