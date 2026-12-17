@@ -129,6 +129,20 @@ export const UNIT_IMAGES: Record<string, Record<string, string>> = {
 
 export const SPY_IMAGE = thumb('units', '0253_espia');
 
+/** Máquinas de asedio concretas: id de tipo -> imagen (conceptos 0254-0263). */
+export const SIEGE_IMAGES: Record<string, string> = {
+  onagro_campana: thumb('units', '0254_onagro_campana'),
+  carrobalista: thumb('units', '0255_carrobalista'),
+  espringarda_movil: thumb('units', '0256_espringarda_movil'),
+  trabuchet_traccion: thumb('units', '0257_trabuchet_traccion'),
+  arcuballista: thumb('units', '0258_arcuballista'),
+  fustibalo_campo: thumb('units', '0259_fustibalo_campo'),
+  mangonel_tactico: thumb('units', '0260_mangonel_tactico'),
+  carros_artillados: thumb('units', '0261_carros_artillados'),
+  ariete_movil: thumb('units', '0262_ariete_movil'),
+  torres_asalto: thumb('units', '0263_torres_asalto'),
+};
+
 /** [2026-12-14] Caravana de fundación: carrito con representante diplomático (concepto 0249). */
 export const FOUNDATION_CARAVAN_IMAGE = thumb('units', '0249_caravana_fundacion');
 
@@ -196,6 +210,7 @@ export function unitImage(
 ): string | null {
   if (!unitType) return null;
   if (unitType === 'espia') return SPY_IMAGE;
+  if (SIEGE_IMAGES[unitType]) return SIEGE_IMAGES[unitType];
   if (unitType === 'caravana_fundacion') return FOUNDATION_CARAVAN_IMAGE;
   if (options?.isMercenary && options.mercenaryTypeId) {
     return MERCENARY_IMAGES[options.mercenaryTypeId] ?? null;

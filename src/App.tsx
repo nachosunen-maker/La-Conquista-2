@@ -2221,6 +2221,17 @@ function KingdomOverviewContent() {
     caballeria: { label: 'Caballería de Choque', icon: <Target className="w-4 h-4 text-amber-400" />, desc: 'Jinetes rápidos con lanza y armadura' },
     arqueria: { label: 'Cuerpo de Arquería', icon: <Shield className="w-4 h-4 text-emerald-400" />, desc: 'Tiradores de proyectiles para defensa y asedio' },
     asedio: { label: 'Máquinas de Asedio', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Catapultas y arietes pesados' },
+    onagro_campana: { label: 'Onagro de campaña', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    carrobalista: { label: 'Carrobalista', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    espringarda_movil: { label: 'Espringarda móvil', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    trabuchet_traccion: { label: 'Trabuquete de tracción', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    arcuballista: { label: 'Arcuballista', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    fustibalo_campo: { label: 'Fustíbalo de campo', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    mangonel_tactico: { label: 'Mangonel táctico', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    carros_artillados: { label: 'Carros de combate artillados', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    ariete_movil: { label: 'Ariete móvil', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    torres_asalto: { label: 'Torres de asalto ligeras', icon: <Castle className="w-4 h-4 text-purple-400" />, desc: 'Máquina de asedio' },
+    espia: { label: 'Espía', icon: <Shield className="w-4 h-4 text-sky-400" />, desc: 'Agente de inteligencia' },
   };
 
   return (
