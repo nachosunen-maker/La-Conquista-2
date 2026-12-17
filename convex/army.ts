@@ -516,9 +516,43 @@ async function finalizeTraining(ctx: MutationCtx, entry: any, now: number, evalu
   }
   const unitType = normalizeUnitType(entry.unitType);
   if (!unitType) throw new Error(`Tipo de unidad persistido no válido: '${entry.unitType}'.`);
-  await addUnits(ctx, entry.kingdomId, unitType, unitLevelOf({ level: entry.level }), entry.count);
+  // [2026-12-17, norma de Nacho] Ningún espía se entrena solo: un lote
+  // heredado/en cola solo se incorpora si hay hueco bajo el tope del
+  // Cuartel; el exceso se cancela y su población vuelve a civiles.
+  let countToAdd = entry.count;
+  if (unitType === "espia") {
+    const [units, queue, expeditions, buildings] = await Promise.all([
+      readArmyUnitsWithMigration(ctx, entry.kingdomId),
+      readTrainingQueue(ctx, entry.kingdomId),
+      ctx.db.query("explorationQueue").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", entry.kingdomId)).collect(),
+      ctx.db.query("buildings").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", entry.kingdomId)).collect(),
+    ]);
+    const cuartelLevel = buildings.find((b: any) => b.buildingType === "cuartel")?.level ?? 0;
+    const occupiedWithoutEntry =
+      units.filter((d: any) => isSpyUnitDoc(d)).reduce((s: number, d: any) => s + Math.max(0, d.count ?? 0) + Math.max(0, d.wounded ?? 0), 0) +
+      expeditions.filter((e: any) => e.isSpyMission).reduce((s: number, e: any) => s + (e.scoutsCount ?? 1), 0) +
+      queue.filter((d: any) => d._id !== entry._id && normalizeUnitType(d.unitType) === "espia")
+        .reduce((s: number, d: any) => s + Math.max(0, d.count ?? 0), 0);
+    countToAdd = Math.min(entry.count, Math.max(0, spyCapacity(cuartelLevel) - occupiedWithoutEntry));
+    if (countToAdd < entry.count) {
+      const returned = entry.count - countToAdd;
+      const population = await ctx.db.query("population").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", entry.kingdomId)).first();
+      if (population) {
+        const jobs = await ctx.db.query("populationJobs").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", entry.kingdomId)).collect();
+        const assigned = jobs.reduce((sum: number, j: any) => sum + Math.max(0, j.assignedCount ?? 0), 0);
+        const headroom = Math.max(0, population.total - assigned - population.available);
+        const back = Math.min(returned, headroom);
+        if (back > 0) await ctx.db.patch(population._id, { available: population.available + back });
+      }
+    }
+  }
+  if (countToAdd > 0) {
+    await addUnits(ctx, entry.kingdomId, unitType, unitLevelOf({ level: entry.level }), countToAdd);
+  }
   await ctx.db.delete(entry._id);
-  await recordMissionEvent(ctx, entry.kingdomId, "troopsTrained", entry.count, evaluateMissionsNow);
+  if (countToAdd > 0) {
+    await recordMissionEvent(ctx, entry.kingdomId, "troopsTrained", countToAdd, evaluateMissionsNow);
+  }
   return true;
 }
 
@@ -753,10 +787,29 @@ async function trimExcessSpies(ctx: MutationCtx, kingdomId: Id<"kingdoms">, cuar
   if (plan.excess > 0) {
     const population = await ctx.db.query("population").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).first();
     if (population) {
-      await ctx.db.patch(population._id, { available: population.available + plan.excess });
+      // Solo vuelven a civiles los que el censo ya contaba: nunca se
+      // crea población por encima del total (asignados + libres ≤ total).
+      const jobs = await ctx.db.query("populationJobs").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect();
+      const assigned = jobs.reduce((sum, j) => sum + Math.max(0, (j as any).assignedCount ?? 0), 0);
+      const headroom = Math.max(0, population.total - assigned - population.available);
+      const returned = Math.min(plan.excess, headroom);
+      if (returned > 0) {
+        await ctx.db.patch(population._id, { available: population.available + returned });
+      }
     }
   }
   return plan.excess;
+}
+
+/**
+ * [2026-12-17] Recorte automático al sincronizar/liquidar el reino:
+ * ningún jugador depende de ejecutar nada en el panel. Idempotente y
+ * acotado a un reino por llamada (muy por debajo del límite de 1 s).
+ */
+export async function trimExcessSpiesForKingdom(ctx: MutationCtx, kingdomId: Id<"kingdoms">): Promise<number> {
+  const buildings = await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect();
+  const cuartelLevel = buildings.find((b) => b.buildingType === "cuartel")?.level ?? 0;
+  return trimExcessSpies(ctx, kingdomId, cuartelLevel);
 }
 
 /**

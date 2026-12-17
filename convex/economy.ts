@@ -3,7 +3,7 @@ import { v, ConvexError } from "convex/values";
 import { completeDueConstructions, insertInitialBuildings } from "./buildings";
 import { evaluateKingdomMissions } from "./missions";
 import { activeProductionBonusMultiplier } from "./missionRules";
-import { completeDueTraining, readArmyUnitDocs, readArmyUnitsWithMigration } from "./army";
+import { completeDueTraining, readArmyUnitDocs, readArmyUnitsWithMigration, trimExcessSpiesForKingdom } from "./army";
 import { completeDueResearch } from "./technologies";
 import { ensureHomeTerritory, releaseTerritories } from "./territories";
 import { calculateJobCapacities, calculateResidentialCapacity, validateBuildingCollection } from "./buildingRules";
@@ -366,6 +366,11 @@ export async function settleRelationalKingdomEconomy(
     // [M-02] Mercenarios: contratos vencidos o impagados desaparecen y salen del censo.
     await settleMercenaries(ctx, state.armyUnits, state.population._id, now, extended.mercenaries.unpaid);
   }
+
+  // [2026-12-17, norma de Nacho] Espías sobrantes fuera al sincronizar:
+  // tope Cuartel÷2, activos de mayor nivel conservados, eliminados a
+  // civiles libres. Sin depender del panel; idempotente por reino.
+  await trimExcessSpiesForKingdom(ctx, kingdom._id);
 
   // [Misiones, decisión 2026-10-21] El servidor detecta y premia las misiones cumplidas en la misma transacción.
   if (!isFirstInitialization) {

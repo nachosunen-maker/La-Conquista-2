@@ -2169,6 +2169,7 @@ describe("Pruebas de regresión del sistema militar y parches de lanzamiento de 
   test("6. launchAttack consolida la composición persistida, conserva niveles y rechaza entradas inválidas sin estados parciales", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "reg-consolidate", "Reino Consolidación");
+    await setBuildingLevel(t, kingdomId, "cuartel", 10); // tope 5 espías: los sembrados son legítimos
     await setResourcesAndPop(t, kingdomId, { gold: 10000, wood: 10000, food: 10000, stone: 10000, iron: 10000 });
 
     const homeId = (await t.run(async (ctx) => (await ctx.db.get(kingdomId))?.homeTerritoryId)) ?? "0,0";
@@ -2299,6 +2300,7 @@ describe("Pruebas de regresión del sistema militar y parches de lanzamiento de 
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "reg-idemp-routes", "Reino Rutas Idempotentes");
     const { kingdomId: otherKingdomId } = await foundKingdom(t, "reg-idemp-other", "Reino Rival");
+    await setBuildingLevel(t, kingdomId, "cuartel", 10); // tope 5 espías: los sembrados son legítimos
     await setResourcesAndPop(t, kingdomId, { gold: 20000, wood: 20000, food: 20000, stone: 20000, iron: 20000 });
 
     const homeId = (await t.run(async (ctx) => (await ctx.db.get(kingdomId))?.homeTerritoryId)) ?? "0,0";
