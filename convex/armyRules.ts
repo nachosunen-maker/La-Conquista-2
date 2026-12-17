@@ -257,6 +257,49 @@ export function createTrainingPlan(input: {
   };
 }
 
+/** [2026-12-17] Tope de espías vinculado al Cuartel: 1 espía por cada 2 niveles. */
+export function spyCapacity(cuartelLevel: number): number {
+  return Math.floor(Math.max(0, cuartelLevel) / 2);
+}
+
+/**
+ * [2026-12-17] Recorte de espías sobrantes sobre el tope del Cuartel.
+ * Criterio (decisión de Nacho 2026-12-17): se conservan los de mayor
+ * nivel y los activos antes que los heridos; se eliminan primero los
+ * heridos sobrantes de menor nivel y después los activos de menor
+ * nivel, para que los que queden puedan usarse. Los espías en misión
+ * o en cola no se tocan (cuentan como ocupados). Cada eliminado
+ * vuelve a población civil libre (lo aplica el llamador).
+ */
+export function planSpyTrim(input: {
+  capacity: number;
+  busySpies: number;
+  inQueueSpies: number;
+  docs: ReadonlyArray<{ id: string; level: number; count: number; wounded: number }>;
+}): { excess: number; patches: Array<{ id: string; count: number; wounded: number; removed: number }> } {
+  const active = input.docs.reduce((s, d) => s + Math.max(0, d.count), 0);
+  const wounded = input.docs.reduce((s, d) => s + Math.max(0, d.wounded), 0);
+  const occupied = active + wounded + Math.max(0, input.busySpies) + Math.max(0, input.inQueueSpies);
+  let excess = Math.max(0, occupied - Math.max(0, input.capacity));
+  const patches: Array<{ id: string; count: number; wounded: number; removed: number }> = [];
+  if (excess === 0) return { excess: 0, patches };
+  const sorted = [...input.docs].sort((a, b) => a.level - b.level);
+  const state = new Map(sorted.map((d) => [d.id, { count: Math.max(0, d.count), wounded: Math.max(0, d.wounded), removed: 0 }]));
+  for (const field of ["wounded", "count"] as const) {
+    for (const doc of sorted) {
+      if (excess === 0) break;
+      const s = state.get(doc.id)!;
+      const take = Math.min(s[field], excess);
+      s[field] -= take; s.removed += take; excess -= take;
+    }
+  }
+  for (const doc of sorted) {
+    const s = state.get(doc.id)!;
+    if (s.removed > 0) patches.push({ id: doc.id, count: s.count, wounded: s.wounded, removed: s.removed });
+  }
+  return { excess: patches.reduce((s, p) => s + p.removed, 0), patches };
+}
+
 /** Plan exclusivo para reclutar espías desde 'Instrucción de Agentes' (incluye activos, ocupados en misión y en cola). */
 export function createSpyRecruitmentPlan(input: {
   count: number;
@@ -288,7 +331,7 @@ export function createSpyRecruitmentPlan(input: {
   if (!reqCheck.satisfied) {
     return { success: false, error: `Los espías requieren Cuartel nivel ${UNITS.espia.requirements.cuartel ?? 2}: ${reqCheck.error}` };
   }
-  const capacity = Math.floor(cuartelLevel / 2);
+  const capacity = spyCapacity(cuartelLevel);
   const woundedSpies = Math.max(0, input.woundedSpies ?? 0);
   const occupied = Math.max(0, input.activeSpies) + woundedSpies + Math.max(0, input.busySpies) + Math.max(0, input.inQueueSpies);
   if (occupied + input.count > capacity) {

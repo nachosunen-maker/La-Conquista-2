@@ -307,8 +307,8 @@ describe("Liquidación económica (Bloque D)", () => {
   test("tras un día real produce los cinco recursos, recauda impuestos y no crece cuando las viviendas están llenas", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "user-a", "Reino A");
-    // Con viviendas en nivel 2 (2.000 plazas) y población inicial de 2.000, no hay plazas libres
-    await setBuildingLevel(t, kingdomId, "viviendas", 2);
+    // Con viviendas en nivel 4 (2.000 plazas) y población inicial de 2.000, no hay plazas libres
+    await setBuildingLevel(t, kingdomId, "viviendas", 4);
     const before = await asUser.query(api.kingdoms.getKingdomFull, { userId: "user-a" });
     const territories = await asUser.query(api.territories.getKingdomTerritories, { kingdomId });
     const homeTerrain = territories.territories.find((cell) => cell.isHome)?.terrain as keyof typeof TERRAINS | undefined;
@@ -346,14 +346,14 @@ describe("Liquidación económica (Bloque D)", () => {
 
   test("desbloqueo de población por ampliación de viviendas sin nacimientos retroactivos (Bloque 25)", async () => {
     const t = createTestBackend();
-    // 1. Fundar reino de prueba con 2.000 habitantes y Viviendas nivel 20 -> 20.000 plazas (1.000/nivel)
+    // 1. Fundar reino de prueba con 2.000 habitantes y Viviendas nivel 20 -> 10.000 plazas (500/nivel)
     const { asUser, kingdomId } = await foundKingdom(t, "user-demografia", "Reino Demografía");
     const full0 = await asUser.query(api.kingdoms.getKingdomFull, { userId: "user-demografia" });
     expect(full0?.population?.total).toBe(2000);
     const constStateInit = await asUser.query(api.buildings.getConstructionState, { kingdomId });
-    expect(constStateInit.residentialCapacity).toBe(20_000);
+    expect(constStateInit.residentialCapacity).toBe(10_000);
 
-    // Verificar bloqueo de Castillo en Viviendas 20 -> 21 (requiere Castillo 3) y capacidad 21.000 al subirlo
+    // Verificar bloqueo de Castillo en Viviendas 20 -> 21 (requiere Castillo 3) y capacidad 10.500 al subirlo
     await expect(
       asUser.mutation(api.kingdoms.startConstruction, { kingdomId, buildingType: "viviendas" })
     ).rejects.toThrow(/Castillo/);
@@ -361,12 +361,12 @@ describe("Liquidación económica (Bloque D)", () => {
     await setBuildingLevel(t, kingdomId, "castillo", 3);
     await setBuildingLevel(t, kingdomId, "viviendas", 21);
     const constState21 = await asUser.query(api.kingdoms.getConstructionState, { kingdomId });
-    expect(constState21.residentialCapacity).toBe(21_000);
+    expect(constState21.residentialCapacity).toBe(10_500);
     expect(constState21.buildingLevels.castillo).toBe(3);
     expect(constState21.buildingLevels.viviendas).toBe(21);
 
-    // Ajustar viviendas a nivel 2 (2.000 plazas) para probar tope lleno en 2.000 hab y desbloqueo hacia nivel 3 (3.000 plazas)
-    await setBuildingLevel(t, kingdomId, "viviendas", 2);
+    // Ajustar viviendas a nivel 4 (2.000 plazas) para probar tope lleno en 2.000 hab y desbloqueo hacia nivel 6 (3.000 plazas)
+    await setBuildingLevel(t, kingdomId, "viviendas", 4);
     const constState0 = await asUser.query(api.kingdoms.getConstructionState, { kingdomId });
     expect(constState0.residentialCapacity).toBe(2000);
 
@@ -382,11 +382,11 @@ describe("Liquidación económica (Bloque D)", () => {
     expect(full1?.population?.available).toBe(250);
     expect(full1?.population?.birthFraction ?? 0).toBe(0);
 
-    // 4. Ampliar viviendas de nivel 2 a nivel 3 (3.000 plazas -> 1.000 plazas libres)
-    await setBuildingLevel(t, kingdomId, "viviendas", 3);
+    // 4. Ampliar viviendas de nivel 4 a nivel 6 (3.000 plazas -> 1.000 plazas libres)
+    await setBuildingLevel(t, kingdomId, "viviendas", 6);
     const constState1 = await asUser.query(api.kingdoms.getConstructionState, { kingdomId });
     expect(constState1.residentialCapacity).toBe(3000);
-    expect(constState1.buildingLevels.viviendas).toBe(3);
+    expect(constState1.buildingLevels.viviendas).toBe(6);
 
     // Liquidación inmediata (deltaT = 0 tras la ampliación): no hay nacimientos retroactivos
     const settledImmediate = await asUser.mutation(api.economy.settleKingdomEconomy, { kingdomId });

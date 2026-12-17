@@ -26,6 +26,8 @@ import {
   isSpyUnitDoc,
   normalizeUnitType,
   planArmyUnitsMigration,
+  planSpyTrim,
+  spyCapacity,
   summarizeArmy,
   trainingCostsFor,
   trainingDurationMs,
@@ -344,7 +346,7 @@ export const getArmyState = query({
         const activeSpies = units.filter((doc) => isSpyUnitDoc(doc)).reduce((sum, doc) => sum + Math.max(0, doc.count ?? 0), 0);
         const woundedSpies = units.filter((doc) => isSpyUnitDoc(doc)).reduce((sum, doc) => sum + Math.max(0, doc.wounded ?? 0), 0);
         const inQueueSpies = queue.filter((doc) => normalizeUnitType(doc.unitType) === "espia").reduce((sum, doc) => sum + Math.max(0, doc.count ?? 0), 0);
-        const capacity = Math.floor((buildingLevels.cuartel ?? 0) / 2);
+        const capacity = spyCapacity(buildingLevels.cuartel ?? 0);
         const occupied = activeSpies + woundedSpies + busySpies + inQueueSpies;
         return {
           active: activeSpies,
@@ -354,6 +356,7 @@ export const getArmyState = query({
           occupied,
           capacity,
           remaining: Math.max(0, capacity - occupied),
+          usable: Math.min(activeSpies, capacity),
           cuartelLevel: buildingLevels.cuartel ?? 0,
         };
       })(),
@@ -655,6 +658,7 @@ export const recruitSpy = mutation({
       throw new ConvexError("La cantidad de espías debe ser un número entero positivo.");
     }
 
+    await trimExcessSpies(ctx, args.kingdomId, collection.levels.cuartel ?? 0);
     const [units, queue, explorationExpeditions] = await Promise.all([
       readArmyUnitsWithMigration(ctx, args.kingdomId),
       readTrainingQueue(ctx, args.kingdomId),
@@ -720,6 +724,61 @@ export const recruitSpy = mutation({
   },
 });
 
+
+
+/**
+ * [2026-12-17] Elimina los espías que superan el tope del Cuartel
+ * (1 por cada 2 niveles), conservando los de mayor nivel y los
+ * activos antes que los heridos. Cada eliminado vuelve a población
+ * civil libre sin cambiar el censo total (decisión de Nacho), así la
+ * igualdad total = asignados + libres + militares + cola se mantiene.
+ * Idempotente: repetir devuelve 0 y no devuelve población dos veces.
+ */
+async function trimExcessSpies(ctx: MutationCtx, kingdomId: Id<"kingdoms">, cuartelLevel: number) {
+  const [units, queue, expeditions] = await Promise.all([
+    readArmyUnitsWithMigration(ctx, kingdomId),
+    readTrainingQueue(ctx, kingdomId),
+    ctx.db.query("explorationQueue").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect(),
+  ]);
+  const spyDocs = units.filter((doc) => isSpyUnitDoc(doc));
+  const plan = planSpyTrim({
+    capacity: spyCapacity(cuartelLevel),
+    busySpies: expeditions.filter((e) => e.isSpyMission).reduce((sum, e) => sum + (e.scoutsCount ?? 1), 0),
+    inQueueSpies: queue.filter((d) => normalizeUnitType(d.unitType) === "espia").reduce((sum, d) => sum + Math.max(0, d.count ?? 0), 0),
+    docs: spyDocs.map((d) => ({ id: d._id as string, level: unitLevelOf(d), count: d.count ?? 0, wounded: d.wounded ?? 0 })),
+  });
+  for (const patch of plan.patches) {
+    await ctx.db.patch(patch.id as Id<"armyUnits">, { count: patch.count, wounded: patch.wounded });
+  }
+  if (plan.excess > 0) {
+    const population = await ctx.db.query("population").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).first();
+    if (population) {
+      await ctx.db.patch(population._id, { available: population.available + plan.excess });
+    }
+  }
+  return plan.excess;
+}
+
+/**
+ * Limpieza de espías sobrantes en todos los reinos, un reino por llamada
+ * y auto-encadenada. Ejecutar desde el panel: army:trimExcessSpiesAll {}
+ */
+export const trimExcessSpiesAll = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const kingdoms = await ctx.db.query("kingdoms").collect();
+    const pending = kingdoms.filter((k) => !args.cursor || (k._id as string) > args.cursor);
+    const kingdom = pending[0];
+    if (!kingdom) return { complete: true, removed: 0 };
+    const buildings = await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdom._id)).collect();
+    const cuartelLevel = buildings.find((b) => b.buildingType === "cuartel")?.level ?? 0;
+    const removed = await trimExcessSpies(ctx, kingdom._id, cuartelLevel);
+    if (pending.length > 1) {
+      await ctx.scheduler.runAfter(0, internal.army.trimExcessSpiesAll, { cursor: kingdom._id as string });
+    }
+    return { complete: pending.length <= 1, kingdomName: (kingdom as any).name ?? null, cuartelLevel, capacity: spyCapacity(cuartelLevel), removed, returnedToCivil: removed };
+  },
+});
 
 /** [DECISIÓN 21-10-2026] Formación táctica del ejército: ofensiva, defensiva, equilibrada o flanqueo. */
 export const setTacticalFormation = mutation({

@@ -975,8 +975,8 @@ export function runTechnologyTests(): TechnologyTestResult[] {
       FULL_TECHNOLOGIES.length === 260 &&
       housingNodes.length === 4 &&
       Math.abs(modHousing.housingCapacityBonus - 0.24) < 1e-9 &&
-      capNoTech === 2000 &&
-      capWithBonus === 2480;
+      capNoTech === 1000 &&
+      capWithBonus === 1240;
     results.push({
       category: "INTEGRIDAD DEL CATÁLOGO (191 BASE + 69 NUEVAS)",
       test: "30. Exactamente 191 tecnologías base (260 con expansión y secretas); housingCapacity tiene 4 nodos universales (+24 %) y escala capacidad residencial",

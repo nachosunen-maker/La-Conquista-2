@@ -80,7 +80,7 @@ interface CompactWorldMapResponse {
 }
 
 interface ArmyStateSummary {
-  spyCount?: number;
+  spies?: { active?: number; usable?: number; capacity?: number };
   army?: {
     totalActive?: number;
     byType?: Record<string, number>;
@@ -746,7 +746,7 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   );
 
 
-  const availableSpies = armyState?.spyCount ?? 0;
+  const availableSpies = armyState?.spies?.usable ?? armyState?.spies?.active ?? 0;
   const availableArmyTotal = armyState?.army?.totalActive ?? 0;
   const availableByType = armyState?.army?.byType ?? {};
   const activeExpeditions = world?.activeExpeditions ?? [];
