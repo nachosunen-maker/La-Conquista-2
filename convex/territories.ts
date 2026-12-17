@@ -1283,7 +1283,7 @@ async function executeWorldMapCompactQuery(
         units: m.units,
       })),
       kingdomLegend: legendList,
-      pendingClaims: kingdom?.pendingTerritoryClaims ?? 0,
+      pendingClaims: 0,
       homeTerritoryId: kingdom?.homeTerritoryId ?? null,
       visibleCells,
       recentDiscoveries: exploredRecords.slice(-25).map((e) => ({
@@ -2221,7 +2221,7 @@ export const getKingdomTerritories = query({
 
     return {
       homeTerritoryId: kingdom.homeTerritoryId ?? null,
-      pendingClaims: kingdom.pendingTerritoryClaims ?? 0,
+      pendingClaims: 0,
       exploredCount: knownSet.size,
       activeExpeditions: queue.length,
       // [2026-12-17] Contador por ciudad para el tope de 100 hex/ciudad.
@@ -2512,75 +2512,20 @@ export const resolveCompletedExplorations = mutation({
   },
 });
 
-/** [MAESTRA P47-P49] Reclama un territorio libre cercano usando una reclamación obtenida por victoria aplastante. */
+/**
+ * [2026-12-17, regla de Nacho] No se puede reclamar un territorio así
+ * sin más: hay que mandar una unidad de tropas, adyacente al reino o
+ * ciudad y con la casilla despejada de la niebla con un espía.
+ * La reclamación gratuita queda retirada; se conserva la mutación
+ * rechazando siempre para clientes antiguos.
+ */
 export const claimFreeTerritory = mutation({
   args: { kingdomId: v.id("kingdoms"), cellId: v.string() },
   handler: async (ctx, args) => {
-    const { kingdom } = await requireOwner(ctx, args.kingdomId);
-    await ensureHomeTerritory(ctx, args.kingdomId);
-    const target = await getOrCreateTerritoryCell(ctx, args.cellId);
-    if (!target) throw new Error("El territorio indicado no existe en el mapa.");
-
-    const [owned, exploredDocs] = await Promise.all([
-      ctx.db
-        .query("territories")
-        .withIndex("by_owner", (q) => q.eq("ownerKingdomId", args.kingdomId))
-        .collect(),
-      ctx.db
-        .query("exploredTerritories")
-        .withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId))
-        .collect(),
-    ]);
-
-    const homeCoord = kingdom.homeTerritoryId ? parseCellId(kingdom.homeTerritoryId) : null;
-    const initialSight = getInitialSightCellIds(homeCoord, EXPLORATION.INITIAL_SIGHT_RADIUS, MAP.RADIUS);
-    const knownSet = new Set<string>([
-      ...owned.map((c) => c.cellId),
-      ...initialSight,
-      ...exploredDocs.map((e) => e.cellId),
-    ]);
-
-    // [2026-12-17] Tope por ciudad + círculo protegido. Se calcula ya,
-    // pero el error solo se muestra tras los controles de niebla y
-    // propietario de canClaimTerritory (sin oráculo de capitales en niebla).
-    const acquisition = await validateAcquisitionForKingdom(ctx, kingdom, target);
-    const check = canClaimTerritory({
-      target: { cellId: target.cellId, q: target.q, r: target.r, terrain: target.terrain as any, ownerKingdomId: target.ownerKingdomId ?? null },
-      ownedCells: owned.map((cell) => ({ q: cell.q, r: cell.r })),
-      pendingClaims: kingdom.pendingTerritoryClaims ?? 0,
-      exploredCellIds: knownSet,
-      capAlreadyValidated: true,
-      cityCapError: acquisition.allowed ? null : acquisition.error,
-    });
-    if (!check.success) throw new Error(check.error);
-
-    const now = Date.now();
-    await ctx.db.patch(target._id, {
-      ownerKingdomId: args.kingdomId,
-      isHome: false,
-      claimedAt: now,
-      cityKey: acquisition.cityKey ?? CAPITAL_CITY_KEY,
-    });
-    await ctx.db.patch(args.kingdomId, {
-      pendingTerritoryClaims: (kingdom.pendingTerritoryClaims ?? 0) - 1,
-      glory: (kingdom.glory ?? 0) + 1,
-      honor: (kingdom.honor ?? 0) + 1,
-      conquestRewardsGranted: (kingdom.conquestRewardsGranted ?? 0) + 1,
-      updatedAt: now,
-    });
-
-    // Si aún no estaba en la tabla de explorados, registrarlo
-    if (!exploredDocs.some((e) => e.cellId === target.cellId)) {
-      await ctx.db.insert("exploredTerritories", {
-        kingdomId: args.kingdomId,
-        cellId: target.cellId,
-        discoveredAt: now,
-        discoveryNote: `Territorio anexionado a la corona (${TERRAINS[target.terrain as TerrainType]?.label ?? target.terrain}).`,
-      });
-    }
-
-    await recordMissionEvent(ctx, args.kingdomId, "territoriesClaimed", 1);
-    return { success: true, cellId: target.cellId, terrain: target.terrain, remainingClaims: (kingdom.pendingTerritoryClaims ?? 0) - 1 };
+    await requireOwner(ctx, args.kingdomId);
+    throw new Error(
+      "No se puede reclamar un territorio así sin más: manda una marcha con tropas a una casilla adyacente a tu reino o ciudad y despejada de la niebla con un espía."
+    );
   },
 });
 

@@ -486,7 +486,7 @@ export function ParliamentPanel(props: {
                 : `tú +${battle.role === 'attacker' ? r.honorAwarded.attacker : r.honorAwarded.defender} honor / ${battle.role === 'attacker' ? r.gloryAwarded.attacker : r.gloryAwarded.defender} gloria · rival +${battle.role === 'attacker' ? r.honorAwarded.defender : r.honorAwarded.attacker} honor / ${battle.role === 'attacker' ? r.gloryAwarded.defender : r.gloryAwarded.attacker} gloria`}
               {' · '}Desgaste de equipo: {battle.role === 'attacker' ? r.equipmentWear.attacker : r.equipmentWear.defender} %
               {' · '}Botín: {r.lootTransferred ? 'transferido' : 'sin botín'}
-              {' · '}Territorio: {(r as any).botBattle ? 'sin reclamación territorial contra bots' : battle.crushingVictory ? 'el vencedor puede reclamar un territorio libre cercano' : 'sin cambios'}
+              {' · '}Territorio: {(r as any).botBattle ? 'sin reclamación territorial contra bots' : battle.crushingVictory ? 'sin reclamación gratuita: el territorio se conquista mandando tropas a una casilla adyacente y despejada de la niebla' : 'sin cambios'}
             </p>
           </div>
         )}
@@ -499,7 +499,7 @@ export function ParliamentPanel(props: {
       <PanelSection
         icon={<Landmark className="w-4 h-4 text-[#d4af37]" />}
         title="Parlamento"
-        aside={<span>Nivel {parliament.parliamentLevel} · honor {parliament.honor} · gloria {parliament.glory} · reclamaciones territoriales {parliament.pendingTerritoryClaims}</span>}
+        aside={<span>Nivel {parliament.parliamentLevel} · honor {parliament.honor} · gloria {parliament.glory}</span>}
       >
         {!hasParliament && (
           <p className="text-xs text-amber-300 bg-amber-950/30 border border-amber-800/50 rounded p-3">

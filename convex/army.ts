@@ -1254,6 +1254,44 @@ async function resolveBattleSideMorale(
   return { morale: storedMorale, moraleBase: techModifiers.moraleBase };
 }
 
+/**
+ * [2026-12-17, regla de Nacho] Adquisición territorial solo con tropas,
+ * adyacente a territorio/ciudad propia y casilla despejada de niebla.
+ * Se revalida al llegar la marcha (también marchas heredadas).
+ */
+async function validateTerritoryAcquisitionRule(
+  ctx: MutationCtx,
+  kingdomId: Id<"kingdoms">,
+  target: { cellId: string; q: number; r: number },
+  marchUnits: ReadonlyArray<MarchUnitInput>
+): Promise<string | null> {
+  const parsed = parseMarchUnits(marchUnits);
+  const troopCount = parsed.validUnits.reduce((sum, u) => sum + u.count, 0);
+  if (troopCount < 1) {
+    return "Hay que mandar al menos una unidad de tropas para conquistar un territorio.";
+  }
+  const knownSet = await readKnownCellIds(ctx, kingdomId);
+  if (!knownSet.has(target.cellId)) {
+    return "La casilla debe estar despejada de la niebla con un espía antes de conquistarla.";
+  }
+  const [ownedDocs, cities, homeCoord] = await Promise.all([
+    ctx.db.query("territories").withIndex("by_owner", (q) => q.eq("ownerKingdomId", kingdomId)).collect(),
+    ctx.db.query("cities").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect(),
+    readHomeCoord(ctx, kingdomId),
+  ]);
+  const ownCoords = [
+    ...ownedDocs.map((t) => ({ q: t.q, r: t.r })),
+    ...cities.map((c) => ({ q: c.q, r: c.r })),
+    ...(homeCoord ? [homeCoord] : []),
+  ];
+  const adjacent = hexNeighbors({ q: target.q, r: target.r }, MAP.RADIUS)
+    .some((n) => ownCoords.some((o) => o.q === n.q && o.r === n.r));
+  if (!adjacent) {
+    return "El territorio debe estar adyacente a tu reino o a una de tus ciudades para conquistarlo.";
+  }
+  return null;
+}
+
 export async function resolveMarch(ctx: MutationCtx, marchId: Id<"armyMarches">) {
   const march = await ctx.db.get(marchId);
   if (!march || march.status !== "marchando" || march.unitsRefundedAt != null) return null;
@@ -1287,16 +1325,19 @@ export async function resolveMarch(ctx: MutationCtx, marchId: Id<"armyMarches">)
     let capBlocked = false;
     let acquisitionBlockNote: string | null = null;
     if (targetCell && !targetCell.ownerKingdomId) {
+      const ruleError = await validateTerritoryAcquisitionRule(ctx, march.kingdomId, targetCell, march.units as MarchUnitInput[]);
+      if (ruleError) {
+        capBlocked = true;
+        acquisitionBlockNote = ruleError;
+      }
       // [2026-12-17] Revalidar al llegar: 100/ciudad (ciudad más cercana)
       // y círculo protegido de capitales ajenas.
-      const acquisition = await validateAcquisitionForKingdom(
-        ctx,
-        attackerKingdom,
-        targetCell
-      );
+      const acquisition = capBlocked
+        ? { allowed: false, error: acquisitionBlockNote, cityKey: undefined as string | undefined }
+        : await validateAcquisitionForKingdom(ctx, attackerKingdom, targetCell);
       if (!acquisition.allowed) {
         capBlocked = true;
-        acquisitionBlockNote = acquisition.error ?? null;
+        acquisitionBlockNote = acquisition.error ?? acquisitionBlockNote;
       } else {
         await patchTerritoryCell(ctx, march.targetCellId, {
           ownerKingdomId: march.kingdomId,
@@ -1609,11 +1650,10 @@ export async function resolveMarch(ctx: MutationCtx, marchId: Id<"armyMarches">)
       // [2026-12-17] La transferencia también respeta 100/ciudad y el
       // círculo protegido: se puede ganar la batalla, pero la casilla
       // dentro del círculo de una capital ajena no cambia de dueño.
-      const acquisition = await validateAcquisitionForKingdom(
-        ctx,
-        attackerKingdom,
-        targetCell
-      );
+      const ruleError = await validateTerritoryAcquisitionRule(ctx, march.kingdomId, targetCell, march.units as MarchUnitInput[]);
+      const acquisition = ruleError
+        ? { allowed: false, error: ruleError, cityKey: undefined as string | undefined, blockReason: undefined as string | undefined }
+        : await validateAcquisitionForKingdom(ctx, attackerKingdom, targetCell);
       if (!acquisition.allowed) {
         territoryCapBlocked = true;
         if (acquisition.blockReason === "protected_circle") {
@@ -1659,9 +1699,8 @@ export async function resolveMarch(ctx: MutationCtx, marchId: Id<"armyMarches">)
   if (report.winnerKingdomId === defenderKingdomId) await recordMissionEvent(ctx, defenderKingdomId, "battlesWon", 1, false);
   
   if (report.crushingVictory && report.winnerKingdomId === march.kingdomId) {
-     await ctx.db.patch(march.kingdomId, {
-      pendingTerritoryClaims: (attackerKingdom.pendingTerritoryClaims ?? 0) + 1
-    });
+    // [2026-12-17] Sin reclamación gratuita: el territorio solo se
+    // adquiere mandando tropas a casilla adyacente y sin niebla.
     await recordMissionEvent(ctx, march.kingdomId, "crushingVictories", 1, false);
   }
 

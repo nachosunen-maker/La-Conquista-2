@@ -160,7 +160,7 @@ async function seedKingdomTerritories(
 // =============================================================================
 
 describe("Punto 2 — Tarea 1: Concurrencia y límite estricto de 100 territorios", () => {
-  test("1. Reino con 99 territorios y dos claimFreeTerritory concurrentes: solo 1 prospera, nunca >100 y gloria/reclamaciones coherentes", async () => {
+  test("1. [2026-12-17] Reino con 99 y dos claimFreeTerritory: ninguno prospera sin tropas", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "p2-conc-99", "Reino 99");
     const { freeAdjacentCells } = await seedKingdomTerritories(t, kingdomId, 99, { extraNeighborCount: 3 });
@@ -176,9 +176,9 @@ describe("Punto 2 — Tarea 1: Concurrencia y límite estricto de 100 territorio
 
     const fulfilled = outcomes.filter((o) => o.status === "fulfilled");
     const rejected = outcomes.filter((o): o is PromiseRejectedResult => o.status === "rejected");
-    expect(fulfilled).toHaveLength(1);
-    expect(rejected).toHaveLength(1);
-    expect(String(rejected[0].reason)).toMatch(/100/);
+    expect(fulfilled).toHaveLength(0);
+    expect(rejected).toHaveLength(2);
+    expect(String(rejected[0].reason)).toMatch(/marcha con tropas/i);
 
     const finalState = await t.run(async (ctx) => {
       const owned = await ctx.db
@@ -189,15 +189,12 @@ describe("Punto 2 — Tarea 1: Concurrencia y límite estricto de 100 territorio
       return { owned, k };
     });
 
-    expect(finalState.owned).toHaveLength(TERRITORIES.MAX_PER_KINGDOM);
-    expect(new Set(finalState.owned.map((c) => c.cellId)).size).toBe(100);
-    expect(finalState.k?.pendingTerritoryClaims).toBe(1);
-    expect(finalState.k?.glory).toBe(11);
-    expect(finalState.k?.honor).toBe(11);
-    expect(finalState.k?.conquestRewardsGranted).toBe(1);
+    expect(finalState.owned).toHaveLength(99);
+    expect(finalState.k?.glory).toBe(10);
+    expect(finalState.k?.honor).toBe(10);
   });
 
-  test("2. Reino con 98 territorios y 4 adquisiciones concurrentes: exactamente 2 prosperan y se cierra en 100", async () => {
+  test("2. [2026-12-17] Reino con 98 y 4 reclamaciones gratuitas: ninguna prospera", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "p2-conc-98", "Reino 98");
     const { freeAdjacentCells } = await seedKingdomTerritories(t, kingdomId, 98, { extraNeighborCount: 4 });
@@ -214,20 +211,18 @@ describe("Punto 2 — Tarea 1: Concurrencia y límite estricto de 100 territorio
 
     const fulfilled = outcomes.filter((o) => o.status === "fulfilled");
     const rejected = outcomes.filter((o) => o.status === "rejected");
-    expect(fulfilled).toHaveLength(2);
-    expect(rejected).toHaveLength(2);
+    expect(fulfilled).toHaveLength(0);
+    expect(rejected).toHaveLength(4);
 
     const owned = await t.run(async (ctx) =>
       ctx.db.query("territories").withIndex("by_owner", (q) => q.eq("ownerKingdomId", kingdomId)).collect()
     );
     const k = await t.run(async (ctx) => ctx.db.get(kingdomId));
-    expect(owned).toHaveLength(100);
-    expect(k?.pendingTerritoryClaims).toBe(2);
-    expect(k?.glory).toBe(2);
-    expect(k?.conquestRewardsGranted).toBe(2);
+    expect(owned).toHaveLength(98);
+    expect(k?.glory).toBe(0);
   });
 
-  test("3. Adquisición simultánea por vías distintas (claimFreeTerritory + conquista neutral por marcha) en 99 territorios: máximo 100 y tropas devueltas", async () => {
+  test("3. Reclamación gratuita rechazada y conquista neutral por marcha en 99: cierra en 100 y tropas devueltas", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "p2-dual-path", "Reino Dos Vías");
     const { freeAdjacentCells } = await seedKingdomTerritories(t, kingdomId, 99, { extraNeighborCount: 3 });
@@ -255,7 +250,8 @@ describe("Punto 2 — Tarea 1: Concurrencia y límite estricto de 100 territorio
       t.mutation(internal.army.completeMarchScheduled, { marchId }),
     ]);
 
-    expect(claimRes.status === "fulfilled" || marchRes.status === "fulfilled").toBe(true);
+    expect(claimRes.status).toBe("rejected");
+    expect(marchRes.status).toBe("fulfilled");
 
     const stateAfter = await t.run(async (ctx) => {
       const owned = await ctx.db

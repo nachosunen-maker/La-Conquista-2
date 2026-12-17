@@ -218,7 +218,7 @@ export const getParliament = query({
       predefinedMessages: PREDEFINED_MESSAGES,
       honor: kingdom.honor ?? 0,
       glory: kingdom.glory ?? 0,
-      pendingTerritoryClaims: kingdom.pendingTerritoryClaims ?? 0,
+      pendingTerritoryClaims: 0,
       challenges: challenges
         .sort((a, b) => b.createdAt - a.createdAt)
         .map((c) => ({
@@ -764,7 +764,6 @@ export const resolveChallenge = internalMutation({
       if (lost) effects.push({ amount: -MORALE.DEFEAT_PENALTY, expiresAt });
       const patch: Record<string, unknown> = { moraleEffects: effects, updatedAt: now };
       if (side === current.challengerKingdomId) patch.armyFatigue = (current.frozen.attacker as BattleSide).fatigue;
-      if (won && report.crushingVictory) patch.pendingTerritoryClaims = (doc.pendingTerritoryClaims ?? 0) + 1;
       // [M-01] Honor y gloria por batalla (P50, P51); la gloria nunca baja de 0.
       const isAttacker = side === current.challengerKingdomId;
       const honorGain = isAttacker ? report.honorAwarded.attacker : report.honorAwarded.defender;

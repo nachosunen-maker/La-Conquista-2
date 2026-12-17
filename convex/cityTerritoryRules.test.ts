@@ -177,7 +177,7 @@ describe("nacimiento por zonas de civilización", () => {
 });
 
 describe("integración: reclamación, círculo y fundación", () => {
-  test("reclamar asigna a la ciudad más cercana y respeta el tope por ciudad", async () => {
+  test("[2026-12-17] reclamar gratis ya no asigna: rechazado aunque haya hueco", async () => {
     const t = convexTest(schema, modules);
     const userId = "user_city_cap";
     const { kingdomId, foundedCityId } = await t.run(async (ctx) => {
@@ -207,18 +207,17 @@ describe("integración: reclamación, círculo y fundación", () => {
       return { kingdomId, foundedCityId };
     });
 
-    await asUser(t, userId).mutation(api.territories.claimFreeTerritory, {
+    await expect(asUser(t, userId).mutation(api.territories.claimFreeTerritory, {
       kingdomId,
       cellId: "29,0",
-    });
+    })).rejects.toThrow(/marcha con tropas/i);
     const claimed = await t.run(async (ctx) =>
       ctx.db.query("territories").withIndex("by_cell", (q) => q.eq("cellId", "29,0")).first()
     );
-    expect(claimed?.ownerKingdomId).toBe(kingdomId);
-    expect(claimed?.cityKey).toBe(String(foundedCityId));
+    expect(claimed?.ownerKingdomId).toBeUndefined();
   });
 
-  test("capital llena (100) bloquea reclamar cerca aunque la ciudad nueva tenga hueco", async () => {
+  test("capital llena (100): reclamar gratis rechazado igualmente", async () => {
     const t = convexTest(schema, modules);
     const userId = "user_city_full";
     const kingdomId = await t.run(async (ctx) => {
@@ -259,10 +258,10 @@ describe("integración: reclamación, círculo y fundación", () => {
         kingdomId,
         cellId: "1,0",
       })
-    ).rejects.toThrow(/100 hexágonos/);
+    ).rejects.toThrow(/marcha con tropas/i);
   });
 
-  test("círculo protegido bloquea reclamar junto a capital ajena; el dueño sí puede", async () => {
+  test("reclamar gratis rechazado junto a capital ajena y también al dueño", async () => {
     const t = convexTest(schema, modules);
     const { attackerId, defenderId } = await t.run(async (ctx) => {
       const attackerId = await ctx.db.insert("kingdoms", {
@@ -308,18 +307,16 @@ describe("integración: reclamación, círculo y fundación", () => {
         kingdomId: attackerId,
         cellId: "6,0",
       })
-    ).rejects.toThrow(/círculo protegido/);
+    ).rejects.toThrow(/marcha con tropas/i);
 
-    // El dueño de la capital sí reclama dentro de su círculo.
-    await asUser(t, "user_defender_circle").mutation(api.territories.claimFreeTerritory, {
+    await expect(asUser(t, "user_defender_circle").mutation(api.territories.claimFreeTerritory, {
       kingdomId: defenderId,
       cellId: "9,0",
-    });
+    })).rejects.toThrow(/marcha con tropas/i);
     const claimed = await t.run(async (ctx) =>
       ctx.db.query("territories").withIndex("by_cell", (q) => q.eq("cellId", "9,0")).first()
     );
-    expect(claimed?.ownerKingdomId).toBe(defenderId);
-    expect(claimed?.cityKey).toBe("capital");
+    expect(claimed?.ownerKingdomId).toBeUndefined();
   });
 
   test("ciudad fundada por caravana nace con su casilla asignada (1/100) y huecos libres", async () => {

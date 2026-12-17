@@ -162,7 +162,7 @@ describe("P0 niebla: oráculo de reclamación", () => {
       }
     }
     expect(errors[0]).toBe(errors[1]);
-    expect(errors[0]).toMatch(/explorar/i);
+    expect(errors[0]).toMatch(/marcha con tropas/i);
   });
 });
 

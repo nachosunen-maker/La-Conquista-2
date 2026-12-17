@@ -733,7 +733,7 @@ describe("Exploración del mapa y territorios libres (P22, P49)", () => {
     expect(mapAfter.activeExpeditions).toHaveLength(0);
   });
 
-  test("reclamar territorio libre (P49) exige que esté explorado previamente", async () => {
+  test("[2026-12-17] no hay reclamación gratuita: ni explorado ni adyacente sin tropas", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "user-a", "Reino A");
 
@@ -745,17 +745,16 @@ describe("Exploración del mapa y territorios libres (P22, P49)", () => {
     // Celda lejana inexplorada no puede ser reclamada
     await expect(
       asUser.mutation(api.territories.claimFreeTerritory, { kingdomId, cellId: "5,-2" })
-    ).rejects.toThrow(/explorar y cartografiar/);
+    ).rejects.toThrow(/marcha con tropas/i);
 
-    // Celda adyacente conocida está en la visión inicial y a distancia 1: puede reclamarse
     const territoriesBefore = await asUser.query(api.territories.getKingdomTerritories, { kingdomId });
     const [hq, hr] = territoriesBefore.homeTerritoryId!.split(",").map(Number);
-    const claimed = await asUser.mutation(api.territories.claimFreeTerritory, { kingdomId, cellId: `${hq},${hr + 1}` });
-    expect(claimed.success).toBe(true);
-    expect(claimed.remainingClaims).toBe(0);
+    await expect(
+      asUser.mutation(api.territories.claimFreeTerritory, { kingdomId, cellId: `${hq},${hr + 1}` })
+    ).rejects.toThrow(/marcha con tropas/i);
 
     const territories = await asUser.query(api.territories.getKingdomTerritories, { kingdomId });
-    expect(territories.territories).toHaveLength(2); // Capital + nuevo territorio adyacente
+    expect(territories.territories).toHaveLength(1); // Solo la capital
   });
 });
 
@@ -1383,10 +1382,10 @@ describe("Bloque 1: Espías, tope de 100 territorios y saneamiento", () => {
       });
     });
 
-    // 1. claimFreeTerritory bloqueado en 100
+    // 1. claimFreeTerritory ya no existe como vía: rechazado siempre
     await expect(
       attacker.asUser.mutation(api.territories.claimFreeTerritory, { kingdomId: attacker.kingdomId, cellId: adjacentFreeCellId })
-    ).rejects.toThrow(/100 hexágonos/i);
+    ).rejects.toThrow(/marcha con tropas/i);
 
     // 2. launchAttack hacia celda neutral bloqueado en 100
     await expect(

@@ -20,7 +20,6 @@ import { parseCellId, type HexCoord } from "../../convex/territoryRules";
 import {
   axialToPixel,
   BASE_HEX_SIZE,
-  computeClaimableAdjacentIds,
   createCapitalCenteredCamera,
   DEFAULT_CAPITAL_ZOOM,
   getCachedStaticWorld,
@@ -44,7 +43,6 @@ const startExplorationMutation = makeFunctionReference<"mutation">("territories:
 // por el scheduler: la UI no la invoca, solo muestra el estado reactivo.
 const startSpyExplorationMutation = makeFunctionReference<"mutation">("territories:startSpyExploration");
 const resolveCompletedExplorationsMutation = makeFunctionReference<"mutation">("territories:resolveCompletedExplorations");
-const claimFreeTerritoryMutation = makeFunctionReference<"mutation">("territories:claimFreeTerritory");
 const launchAttackMutation = makeFunctionReference<"mutation">("army:launchAttack");
 
 interface ActiveExpeditionItem {
@@ -233,7 +231,6 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   const startExploration = useMutation(startExplorationMutation);
   const startSpyExploration = useMutation(startSpyExplorationMutation);
   const resolveCompletedExplorations = useMutation(resolveCompletedExplorationsMutation);
-  const claimFreeTerritory = useMutation(claimFreeTerritoryMutation);
   const launchAttack = useMutation(launchAttackMutation);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -294,10 +291,9 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   }, [ownedCells, effectiveHomeId]);
 
   // Cálculo O(|T_owned|) por expansión local de radio 2 (en lugar de O(|V| * |T_owned|))
-  const claimableAdjacentIds = useMemo(
-    () => computeClaimableAdjacentIds(ownedCoords, visibleById, radius),
-    [ownedCoords, visibleById, radius]
-  );
+  // [2026-12-17] Sin reclamación gratuita: no se resaltan casillas
+  // anexables sin tropas; conquistar exige marcha adyacente y sin niebla.
+  const claimableAdjacentIds = useMemo(() => new Set<string>(), []);
 
   // Datos de la celda seleccionada (combinando overlay dinámico + fallback de niebla sin duplicar 30.301 objetos)
   const selectedCell = useMemo<RenderableMapCell | null>(() => {
@@ -449,7 +445,7 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
       worldSeed: world.worldSeed,
       kingdomId,
       homeTerritoryId: effectiveHomeId,
-      pendingClaims: world.pendingClaims,
+      pendingClaims: 0,
       visibleCells: world.visibleCells,
       claimableAdjacentIds,
       activeMarches: world.activeMarches,
@@ -729,15 +725,6 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
     [kingdomId, resolveCompletedExplorations, runAction]
   );
 
-  const handleClaimFreeTerritory = useCallback(
-    (cellId: string) =>
-      runAction(async () => {
-        await claimFreeTerritory({ kingdomId, cellId });
-        return `Territorio (${cellId}) anexado a tu reino.`;
-      }),
-    [claimFreeTerritory, kingdomId, runAction]
-  );
-
   const handleLaunchMarch = useCallback(
     (cellId: string) => {
       const units = Object.entries(marchUnits)
@@ -771,11 +758,6 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
     selectedCell && selectedCell.terrain !== "desconocido"
       ? TERRAINS[selectedCell.terrain as TerrainType]
       : null;
-
-  const isSelectedClaimable =
-    selectedCell !== null &&
-    (world?.pendingClaims ?? 0) > 0 &&
-    claimableAdjacentIds.has(selectedCell.cellId);
 
   // [P0 2026-12-12] Marcha manual solo sobre tierra neutral explorada y
   // adyacente a territorio propio (misma regla que valida el servidor).
@@ -844,21 +826,6 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
           )}
         </div>
       </div>
-
-      {/* Aviso de reclamos gratuitos pendientes */}
-      {isOwner && (world?.pendingClaims ?? 0) > 0 && (
-        <div className="bg-[#231b0e] border border-[#d4af37]/50 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="text-xs text-[#f6e3aa] flex items-center gap-2">
-            <Flag className="w-4 h-4 text-[#fbbf24] shrink-0" />
-            <span>
-              Tienes <strong>{world?.pendingClaims}</strong> reclamo(s) gratuito(s) de territorio. Los hexágonos resaltados en dorado discontinuo pueden anexarse sin combate.
-            </span>
-          </div>
-          <span className="text-[11px] font-mono text-[#d4af37]">
-            {claimableAdjacentIds.size} disponibles
-          </span>
-        </div>
-      )}
 
       <StatusMessages error={error} message={feedback} />
 
@@ -1078,19 +1045,6 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
                             </button>
                           </div>
                         </div>
-                      )}
-
-                      {/* Reclamo gratuito */}
-                      {isOwner && isSelectedClaimable && (
-                        <button
-                          type="button"
-                          onClick={() => handleClaimFreeTerritory(selectedCell.cellId)}
-                          disabled={busy}
-                          className="w-full min-h-[42px] px-3 py-2 rounded-lg bg-[#d4af37] hover:bg-[#e1be49] text-[#14100a] text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-                        >
-                          <Flag className="w-4 h-4" />
-                          Reclamar territorio gratuitamente
-                        </button>
                       )}
 
                       {/* Marcha militar sobre territorio explorado no propio */}

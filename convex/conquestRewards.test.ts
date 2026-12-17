@@ -52,7 +52,7 @@ describe("SISTEMA DE RECOMPENSAS Y BONIFICACIONES DE CONQUISTA", () => {
     expect(simWithDoubleForest.dailyProduction.wood).toBeCloseTo(simNoBonus.dailyProduction.wood * 1.30, 2);
   });
 
-  test("2. Reclamar un territorio con claimFreeTerritory otorga +1 gloria y +1 honor de forma autoritativa", async () => {
+  test("2. [2026-12-17] claimFreeTerritory ya no anexa: hay que mandar tropas", async () => {
     const t = convexTest(schema);
     const userId = "user_conquest_test_1";
 
@@ -72,19 +72,18 @@ describe("SISTEMA DE RECOMPENSAS Y BONIFICACIONES DE CONQUISTA", () => {
       return kId;
     });
 
-    // Reclamar territorio libre adyacente con identidad verificada del propietario
-    await t
+    await expect(t
       .withIdentity({
         subject: userId,
         tokenIdentifier: `https://accounts.google.com|${userId}`,
         issuer: "https://accounts.google.com",
       })
-      .mutation(api.territories.claimFreeTerritory, { kingdomId, cellId: "1,0" });
+      .mutation(api.territories.claimFreeTerritory, { kingdomId, cellId: "1,0" })
+    ).rejects.toThrow(/mandar|marcha con tropas/i);
 
     const updatedKingdom = await t.run(async (ctx) => await ctx.db.get(kingdomId));
-    expect(updatedKingdom!.glory).toBe(11); // +1 gloria
-    expect(updatedKingdom!.honor).toBe(21); // +1 honor
-    expect(updatedKingdom!.conquestRewardsGranted).toBe(1);
+    expect(updatedKingdom!.glory).toBe(10);
+    expect(updatedKingdom!.honor).toBe(20);
   });
 
   test("3. Regularización retroactiva es estrictamente idempotente y no duplica puntos en reejecuciones", async () => {
