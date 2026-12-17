@@ -48,6 +48,8 @@ export interface RenderableMapCell {
   ownerColor: string | null;
   isHome: boolean;
   state: "fog" | "exploring" | "explored" | "owned";
+  /** [2026-12-17] Explorada con espía (misión completada); verla no basta para conquistarla. */
+  spyExplored: boolean;
   canExplore: boolean;
   canConquer: boolean;
   explorationPlan: { distance: number; durationSeconds: number; costs: { gold: number; food: number } } | null;

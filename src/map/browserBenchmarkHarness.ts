@@ -170,6 +170,7 @@ function createBenchmarkInput(knownCells: number, expeditions: number, progressO
       ownerColor: isOwned ? "#d4af37" : i % 37 === 0 ? "#dc2626" : null,
       isHome: i === 0,
       state: isOwned ? "owned" : hasExp ? "exploring" : "explored",
+      spyExplored: true,
       canExplore: false,
       canConquer: false,
       explorationPlan: null,
