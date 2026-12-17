@@ -205,6 +205,14 @@ export default defineSchema({
       ownerKingdomId: v.optional(v.id("kingdoms")),
       isHome: v.optional(v.boolean()),
       claimedAt: v.optional(v.number()),
+      /**
+       * [2026-12-17] Ciudad a la que cuenta esta casilla para el tope de 100
+       * hexágonos por ciudad: "capital" o el id (como texto) de la fila de
+       * `cities`. Opcional por compatibilidad: los territorios existentes
+       * sin cityKey se tratan como de la capital hasta que la herramienta de
+       * traslado/recorte los asigne explícitamente.
+       */
+      cityKey: v.optional(v.string()),
     })
       .index("by_cell", ["cellId"])
       .index("by_owner", ["ownerKingdomId"])

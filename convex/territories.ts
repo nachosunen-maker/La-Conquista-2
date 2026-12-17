@@ -64,6 +64,11 @@ import {
   type CellExplorationState,
 } from "./explorationRules";
 import { settleRelationalKingdomEconomy } from "./economy";
+import { CAPITAL_CITY_KEY } from "./cityTerritoryRules";
+import {
+  readCityTerritorySummary,
+  validateAcquisitionForKingdom,
+} from "./cityTerritories";
 
 export async function readWorld(ctx: QueryCtx | MutationCtx) {
   const existing = await ctx.db.query("territories").collect();
@@ -388,8 +393,11 @@ export async function ensureHomeTerritory(ctx: MutationCtx, kingdomId: Id<"kingd
     .collect();
   const alreadyOwned = ownTerritories.find((cell) => cell.isHome) ?? ownTerritories[0];
   if (alreadyOwned) {
-    if (!alreadyOwned.isHome) {
-      await ctx.db.patch(alreadyOwned._id, { isHome: true });
+    if (!alreadyOwned.isHome || !alreadyOwned.cityKey) {
+      await ctx.db.patch(alreadyOwned._id, {
+        isHome: true,
+        cityKey: alreadyOwned.cityKey ?? CAPITAL_CITY_KEY,
+      });
     }
     await ctx.db.patch(kingdomId, { homeTerritoryId: alreadyOwned.cellId });
     return alreadyOwned.cellId;
@@ -423,6 +431,10 @@ export async function ensureHomeTerritory(ctx: MutationCtx, kingdomId: Id<"kingd
     }
   }
 
+  // Las casillas de ciudades fundadas también están ocupadas para nacer.
+  const foundedCities = await ctx.db.query("cities").collect();
+  for (const city of foundedCities) occupied.add(city.cellId);
+
   const worldCells = generateWorldCells(MAP.RADIUS, MAP.WORLD_SEED);
   const choice = chooseHomeCell(worldCells, occupied, existingHomes, {
     civilization: kingdom.civilization,
@@ -432,7 +444,12 @@ export async function ensureHomeTerritory(ctx: MutationCtx, kingdomId: Id<"kingd
 
   const doc = await getOrCreateTerritoryCell(ctx, choice.cellId);
   if (!doc) return null;
-  await ctx.db.patch(doc._id, { ownerKingdomId: kingdomId, isHome: true, claimedAt: Date.now() });
+  await ctx.db.patch(doc._id, {
+    ownerKingdomId: kingdomId,
+    isHome: true,
+    claimedAt: Date.now(),
+    cityKey: CAPITAL_CITY_KEY,
+  });
   await ctx.db.patch(kingdomId, { homeTerritoryId: doc.cellId });
   return doc.cellId;
 }
@@ -2038,6 +2055,7 @@ async function executeKingdomSpawnRelocation(
             ownerKingdomId: undefined,
             isHome: false,
             claimedAt: undefined,
+            cityKey: undefined,
           });
         } else {
           if (cell.isHome) {
@@ -2051,6 +2069,7 @@ async function executeKingdomSpawnRelocation(
         ownerKingdomId: move.kingdomId,
         isHome: true,
         claimedAt: oldHomeDoc?.claimedAt ?? now,
+        cityKey: CAPITAL_CITY_KEY,
       });
       await ctx.db.patch(move.kingdomId, { homeTerritoryId: move.toCellId });
     }
@@ -2202,12 +2221,16 @@ export const getKingdomTerritories = query({
       pendingClaims: kingdom.pendingTerritoryClaims ?? 0,
       exploredCount: knownSet.size,
       activeExpeditions: queue.length,
+      // [2026-12-17] Contador por ciudad para el tope de 100 hex/ciudad.
+      maxTerritoriesPerCity: TERRITORIES.MAX_PER_CITY,
+      cityTerritorySummary: await readCityTerritorySummary(ctx, kingdom),
       territories: owned.map((cell) => ({
         cellId: cell.cellId,
         q: cell.q,
         r: cell.r,
         terrain: cell.terrain,
         isHome: cell.isHome ?? false,
+        cityKey: cell.cityKey ?? CAPITAL_CITY_KEY,
       })),
       recentDiscoveries: explored.slice(-25).map((e) => ({
         cellId: e.cellId,
@@ -2514,18 +2537,27 @@ export const claimFreeTerritory = mutation({
       ...exploredDocs.map((e) => e.cellId),
     ]);
 
+    // [2026-12-17] Tope por ciudad + círculo protegido. Se calcula ya,
+    // pero el error solo se muestra tras los controles de niebla y
+    // propietario de canClaimTerritory (sin oráculo de capitales en niebla).
+    const acquisition = await validateAcquisitionForKingdom(ctx, kingdom, target);
     const check = canClaimTerritory({
       target: { cellId: target.cellId, q: target.q, r: target.r, terrain: target.terrain as any, ownerKingdomId: target.ownerKingdomId ?? null },
       ownedCells: owned.map((cell) => ({ q: cell.q, r: cell.r })),
       pendingClaims: kingdom.pendingTerritoryClaims ?? 0,
       exploredCellIds: knownSet,
-      ownedCount: owned.length,
-      maxTerritories: TERRITORIES.MAX_PER_KINGDOM,
+      capAlreadyValidated: true,
+      cityCapError: acquisition.allowed ? null : acquisition.error,
     });
     if (!check.success) throw new Error(check.error);
 
     const now = Date.now();
-    await ctx.db.patch(target._id, { ownerKingdomId: args.kingdomId, isHome: false, claimedAt: now });
+    await ctx.db.patch(target._id, {
+      ownerKingdomId: args.kingdomId,
+      isHome: false,
+      claimedAt: now,
+      cityKey: acquisition.cityKey ?? CAPITAL_CITY_KEY,
+    });
     await ctx.db.patch(args.kingdomId, {
       pendingTerritoryClaims: (kingdom.pendingTerritoryClaims ?? 0) - 1,
       glory: (kingdom.glory ?? 0) + 1,
@@ -2556,7 +2588,12 @@ export async function releaseTerritories(ctx: MutationCtx, kingdomId: Id<"kingdo
     .withIndex("by_owner", (q) => q.eq("ownerKingdomId", kingdomId))
     .collect();
   for (const cell of owned) {
-    await ctx.db.patch(cell._id, { ownerKingdomId: undefined, isHome: false, claimedAt: undefined });
+    await ctx.db.patch(cell._id, {
+      ownerKingdomId: undefined,
+      isHome: false,
+      claimedAt: undefined,
+      cityKey: undefined,
+    });
   }
 }
 
@@ -3789,6 +3826,7 @@ export async function runTerritoryCapCleanup(
               ownerKingdomId: undefined,
               isHome: false,
               claimedAt: undefined,
+              cityKey: undefined,
             });
           }
         }

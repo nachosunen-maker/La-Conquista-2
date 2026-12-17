@@ -18,7 +18,10 @@ import {
   foundationCaravanCosts,
   hasCityWithinSeparation,
 } from "./caravanRules";
-import { readKnownCellIds } from "./territories";
+import { getOrCreateTerritoryCell, readKnownCellIds } from "./territories";
+import { readCityTerritorySummary, readForeignCapitals } from "./cityTerritories";
+import { TERRITORIES } from "./balanceConfig";
+import { hexDistance } from "./territoryRules";
 import { computeTechnologyModifiers, maxCitiesUnlocked, readCompletedTechnologyIds } from "./technologyRules";
 import { parseCellId, type HexCoord } from "./territoryRules";
 import type { ResourceType } from "./economyCalculations";
@@ -47,17 +50,37 @@ async function cityState(ctx: { db: any }, kingdom: any) {
  * `territories` (antes `cityState` lo hacía en cada consulta/creación).
  */
 async function existingCityCoords(ctx: { db: any }): Promise<HexCoord[]> {
-  const [allCities, homeTerritories] = await Promise.all([
+  const [allCities, homeTerritories, allKingdoms] = await Promise.all([
     ctx.db.query("cities").collect(),
     ctx.db
       .query("territories")
       .withIndex("by_is_home", (q: any) => q.eq("isHome", true))
       .collect(),
+    ctx.db.query("kingdoms").collect(),
   ]);
-  return [
-    ...allCities.map((city: any) => ({ q: city.q, r: city.r })),
-    ...homeTerritories.map((territory: any) => ({ q: territory.q, r: territory.r })),
-  ];
+  const coords = new Map<string, HexCoord>();
+  for (const city of allCities) coords.set(`${city.q},${city.r}`, { q: city.q, r: city.r });
+  for (const territory of homeTerritories) {
+    coords.set(`${territory.q},${territory.r}`, { q: territory.q, r: territory.r });
+  }
+  // Capitales heredadas sin fila de territorio: también separan 15.
+  for (const kingdom of allKingdoms) {
+    const coord = kingdom.homeTerritoryId ? parseCellId(kingdom.homeTerritoryId) : null;
+    if (coord) coords.set(`${coord.q},${coord.r}`, coord);
+  }
+  return [...coords.values()];
+}
+
+/** [2026-12-17] ¿El destino cae en el círculo protegido de una capital ajena? */
+async function insideForeignProtectedCircle(
+  ctx: { db: any },
+  kingdomId: any,
+  target: HexCoord
+): Promise<boolean> {
+  const foreignCapitals = await readForeignCapitals(ctx as any, kingdomId);
+  return foreignCapitals.some(
+    (capital) => hexDistance(capital, target) <= TERRITORIES.CAPITAL_PROTECTED_RADIUS
+  );
 }
 
 export const getFoundationState = query({
@@ -74,7 +97,11 @@ export const getFoundationState = query({
       readCompletedTechnologyIds(ctx, args.kingdomId),
     ]);
     const committed = state.citiesOwned + state.caravansInTransit;
+    const cityTerritorySummary = await readCityTerritorySummary(ctx, kingdom);
     return {
+      // [2026-12-17] Hexágonos por ciudad (tope 100/ciudad).
+      maxTerritoriesPerCity: TERRITORIES.MAX_PER_CITY,
+      cityTerritorySummary,
       citiesOwned: state.citiesOwned,
       maxCities: maxCitiesUnlocked(completedIds),
       absoluteMaxCities: EXPANSION.MAX_CITIES,
@@ -138,6 +165,16 @@ export const createFoundationCaravan = mutation({
       marchSpeedBonus: modifiers.marchSpeedBonus,
     });
     if (!planResult.success) throw new ConvexError(planResult.error);
+    if (
+      await insideForeignProtectedCircle(ctx, args.kingdomId, {
+        q: args.targetQ,
+        r: args.targetR,
+      })
+    ) {
+      throw new ConvexError(
+        `No puedes fundar dentro del círculo protegido de una capital ajena (radio ${TERRITORIES.CAPITAL_PROTECTED_RADIUS}).`
+      );
+    }
     const plan = planResult.plan;
     const nextResources: Record<ResourceType, number> = { ...settled.settledResources };
     for (const [resource, cost] of Object.entries(plan.costs) as [ResourceType, number][]) {
@@ -193,7 +230,11 @@ export const completeFoundationCaravan = internalMutation({
       Boolean(territory?.ownerKingdomId) ||
       Boolean(existingCity) ||
       tooCloseAtArrival ||
-      citiesOwned >= EXPANSION.MAX_CITIES;
+      citiesOwned >= EXPANSION.MAX_CITIES ||
+      (await insideForeignProtectedCircle(ctx, caravan.kingdomId, {
+        q: caravan.targetQ,
+        r: caravan.targetR,
+      }));
     if (blocked) {
       // La casilla se ocupó en ruta, quedó demasiado cerca de una ciudad
       // fundada mientras tanto, o se alcanzó el límite: vuelve la mitad.
@@ -214,7 +255,7 @@ export const completeFoundationCaravan = internalMutation({
       await ctx.db.patch(args.caravanId, { status: "fallida", resolvedAt: now });
       return { success: true, founded: false };
     }
-    await ctx.db.insert("cities", {
+    const newCityId = await ctx.db.insert("cities", {
       kingdomId: caravan.kingdomId,
       name: caravan.cityName,
       cellId: caravan.targetCellId,
@@ -222,11 +263,17 @@ export const completeFoundationCaravan = internalMutation({
       r: caravan.targetR,
       foundedAt: now,
     });
-    if (territory) {
-      await ctx.db.patch(territory._id, {
+    // [2026-12-17] La ciudad nace con sus 100 huecos libres: su casilla
+    // cuenta como 1/100 de la ciudad nueva; los hexágonos ya poseídos no
+    // cambian de ciudad asignada.
+    const territoryDoc =
+      territory ?? (await getOrCreateTerritoryCell(ctx, caravan.targetCellId));
+    if (territoryDoc) {
+      await ctx.db.patch(territoryDoc._id, {
         ownerKingdomId: caravan.kingdomId,
         isHome: false,
         claimedAt: now,
+        cityKey: String(newCityId),
       });
     }
     await ctx.db.patch(args.caravanId, { status: "fundada", resolvedAt: now });

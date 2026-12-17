@@ -273,11 +273,31 @@ export interface ExistingKingdomSpawn {
   kingdomId?: string;
 }
 
+/**
+ * [2026-12-17] Sector de una casilla: la civilización cuyo ancla le queda
+ * más cerca. Empate exacto: gana la primera en el orden fijo de
+ * CIVILIZATION_ZONES, para que el sector sea siempre el mismo.
+ */
+export function civilizationSectorForCell(coord: HexCoord): string {
+  let bestCiv = "";
+  let bestDistance = Infinity;
+  for (const [civ, anchor] of Object.entries(CIVILIZATION_ZONES)) {
+    const distance = hexDistance(coord, anchor);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestCiv = civ;
+    }
+  }
+  return bestCiv;
+}
+
 export interface SpawnPlacementOptions {
   civilization?: string | null;
   existingKingdoms?: ReadonlyArray<ExistingKingdomSpawn>;
   separationMin?: number;
   separationMax?: number;
+  /** Radio inicial del círculo de nacimiento (defecto TERRITORIES.SPAWN_ZONE_RADIUS). */
+  zoneRadius?: number;
 }
 
 export type SpawnPlacementStatus =
@@ -299,6 +319,8 @@ export interface SpawnPlacementDiagnostics {
   status: SpawnPlacementStatus;
   provenInfeasible: boolean;
   reason: string;
+  /** [2026-12-17] Radio del círculo de nacimiento finalmente usado (tras ampliación automática si hizo falta). */
+  spawnZoneRadiusUsed?: number | null;
 }
 
 export interface WorldSpawnGeometryAnalysis {
@@ -447,15 +469,22 @@ export function analyzeWorldSpawnGeometry(
 }
 
 /**
- * Selecciona la casilla inicial con agrupación geográfica por civilización y banda objetivo [20, 30] hexágonos.
- * Reglas:
- * - La civilización determina el ancla regional (sin usar el centro del mundo como posición predeterminada).
- * - La primera capital de una civilización utiliza su ancla regional si está libre y cumple la separación mínima.
- * - La separación mínima (20) tiene prioridad estricta frente a la preferencia de región.
- * - Se favorece la banda [20, 30] respecto a reinos de la misma civilización y agrupación regional.
- * - Desempate determinista por `cellId`.
- * - Nunca asigna celdas fuera del mapa ni ocupadas.
- * - Si no se pasa `options`, mantiene compatibilidad determinista para llamadas heredadas sin civilización.
+ * Selecciona la casilla inicial de un reino nuevo.
+ *
+ * [2026-12-17, decisiones de Nacho] Con civilización conocida, el reino
+ * nace SOLO en la zona de su civilización:
+ * - Sector propio: la casilla pertenece al sector de su ancla (ancla más
+ *   cercana de las 12). Nunca nace en sector ajeno como fallback silencioso.
+ * - Círculo de nacimiento: a ≤25 hex del ancla; si no cabe respetando la
+ *   separación mínima, el radio se amplía automáticamente de 5 en 5 hasta
+ *   encontrar sitio dentro del sector (zona llena = ampliación automática).
+ * - Separación mínima de 20 hex con cualquier capital existente.
+ * - La primera capital de una civilización usa su ancla exacta si está
+ *   libre y respeta la separación.
+ * - Si ni ampliando a todo el sector cabe, devuelve cell: null
+ *   (inviabilidad demostrada) en vez de colocar el reino donde sea.
+ * Sin civilización (llamadas heredadas) se mantiene la asignación
+ * determinista anterior por distancia máxima mínima.
  */
 export function chooseHomeCellWithDiagnostics(
   cells: ReadonlyArray<WorldCell>,
@@ -467,6 +496,8 @@ export function chooseHomeCellWithDiagnostics(
   const normCiv = normalizeCivilizationId(options?.civilization);
   const zone = normCiv ? CIVILIZATION_ZONES[normCiv] ?? null : null;
   const anchor: HexCoord | null = zone ? { q: zone.q, r: zone.r } : null;
+  const minSep = options?.separationMin ?? TERRITORIES.SPAWN_SEPARATION_MIN;
+  const maxSep = options?.separationMax ?? TERRITORIES.SPAWN_SEPARATION_MAX;
 
   if (free.length === 0) {
     return {
@@ -482,21 +513,24 @@ export function chooseHomeCellWithDiagnostics(
       status: "proven_infeasible_min_separation",
       provenInfeasible: true,
       reason: "No hay casillas libres disponibles dentro del mapa.",
+      spawnZoneRadiusUsed: null,
     };
   }
 
-  const minSep = options?.separationMin ?? TERRITORIES.SPAWN_SEPARATION_MIN;
-  const maxSep = options?.separationMax ?? TERRITORIES.SPAWN_SEPARATION_MAX;
-  const idealMid = (minSep + maxSep) / 2;
+  const existing: ReadonlyArray<ExistingKingdomSpawn> =
+    options?.existingKingdoms && options.existingKingdoms.length > 0
+      ? options.existingKingdoms
+      : existingHomes.map((h) => ({ q: h.q, r: h.r, civilization: null }));
 
-  if (!options) {
-    if (existingHomes.length === 0) {
+  // Sin civilización conocida no hay zona: compatibilidad heredada.
+  if (!normCiv || !anchor || !zone) {
+    if (existing.length === 0) {
       const center = free.find((cell) => cell.q === 0 && cell.r === 0) ?? free[0];
       return {
         cell: center,
-        civilization: null,
-        zoneAnchor: null,
-        zoneLabel: null,
+        civilization: normCiv,
+        zoneAnchor: anchor,
+        zoneLabel: zone?.label ?? null,
         nearestDistance: null,
         nearestSameCivDistance: null,
         distanceToAnchor: null,
@@ -505,13 +539,14 @@ export function chooseHomeCellWithDiagnostics(
         status: "solution_in_target_band",
         provenInfeasible: false,
         reason: "Primer reino sin civilización especificada asignado de forma determinista.",
+        spawnZoneRadiusUsed: null,
       };
     }
     let best: WorldCell | null = null;
     let bestScore = -1;
     for (const cell of free) {
       let score = Infinity;
-      for (const home of existingHomes) {
+      for (const home of existing) {
         const d = hexDistance(cell, home);
         if (d < score) score = d;
       }
@@ -524,9 +559,9 @@ export function chooseHomeCellWithDiagnostics(
     const inBand = bestScore >= minSep && bestScore <= maxSep;
     return {
       cell: best,
-      civilization: null,
-      zoneAnchor: null,
-      zoneLabel: null,
+      civilization: normCiv,
+      zoneAnchor: anchor,
+      zoneLabel: zone?.label ?? null,
       nearestDistance: bestScore,
       nearestSameCivDistance: null,
       distanceToAnchor: null,
@@ -539,102 +574,35 @@ export function chooseHomeCellWithDiagnostics(
           : "proven_infeasible_min_separation",
       provenInfeasible: !meetsMin,
       reason: "Asignación determinista por distancia máxima mínima (sin civilización).",
+      spawnZoneRadiusUsed: null,
     };
   }
 
-  const existing: ReadonlyArray<ExistingKingdomSpawn> =
-    options.existingKingdoms && options.existingKingdoms.length > 0
-      ? options.existingKingdoms
-      : existingHomes.map((h) => ({ q: h.q, r: h.r, civilization: null }));
+  const sameCiv = existing.filter(
+    (k) => normalizeCivilizationId(k.civilization) === normCiv
+  );
+  const initialRadius = options?.zoneRadius ?? TERRITORIES.SPAWN_ZONE_RADIUS;
 
-  // Primer reino del mundo: si tiene ancla de civilización, usa SIEMPRE su ancla regional (no el centro)
-  if (existing.length === 0) {
-    const targetRef: HexCoord = anchor ?? { q: 0, r: 0 };
-    let best = free[0];
-    let bestAnchorDist = hexDistance(best, targetRef);
-    for (const cell of free) {
-      const d = hexDistance(cell, targetRef);
-      if (d < bestAnchorDist || (d === bestAnchorDist && cell.cellId < best.cellId)) {
-        best = cell;
-        bestAnchorDist = d;
-      }
-    }
-    return {
-      cell: best,
-      civilization: normCiv,
-      zoneAnchor: anchor,
-      zoneLabel: zone?.label ?? null,
-      nearestDistance: null,
-      nearestSameCivDistance: null,
-      distanceToAnchor: anchor ? bestAnchorDist : null,
-      withinTargetBand: true,
-      meetsMinSeparation: true,
-      status: "solution_in_target_band",
-      provenInfeasible: false,
-      reason: zone
-        ? `Primera capital de ${normCiv} asignada en su ancla regional (${zone.label}: ${best.cellId}).`
-        : `Primer reino sin ancla regional asignado en ${best.cellId}.`,
-    };
-  }
-
-  const sameCiv = normCiv
-    ? existing.filter((k) => normalizeCivilizationId(k.civilization) === normCiv)
-    : [];
-
-  // Si es la primera capital de esta civilización y su ancla regional está libre y respeta d >= minSep, usarla directamente
-  if (sameCiv.length === 0 && anchor) {
-    const anchorId = cellId(anchor.q, anchor.r);
-    if (!occupiedCellIds.has(anchorId)) {
-      const anchorCell = free.find((c) => c.cellId === anchorId);
-      if (anchorCell) {
-        let nearestAtAnchor = Infinity;
-        for (const k of existing) {
-          const d = hexDistance(anchorCell, k);
-          if (d < nearestAtAnchor) nearestAtAnchor = d;
-        }
-        if (nearestAtAnchor >= minSep) {
-          const inBand = nearestAtAnchor <= maxSep;
-          return {
-            cell: anchorCell,
-            civilization: normCiv,
-            zoneAnchor: anchor,
-            zoneLabel: zone?.label ?? null,
-            nearestDistance: nearestAtAnchor,
-            nearestSameCivDistance: null,
-            distanceToAnchor: 0,
-            withinTargetBand: inBand,
-            meetsMinSeparation: true,
-            status: inBand ? "solution_in_target_band" : "solution_min_separation_only",
-            provenInfeasible: false,
-            reason: inBand
-              ? `Primera capital de ${normCiv} en su ancla regional (${zone?.label}) dentro de la banda [${minSep}, ${maxSep}].`
-              : `Primera capital de ${normCiv} en su ancla regional (${zone?.label}); separación mínima >= ${minSep} cumplida (d = ${nearestAtAnchor}).`,
-          };
-        }
-      }
-    }
-  }
-
-  interface CandidateScore {
+  interface Candidate {
     cell: WorldCell;
-    tier: number; // 0 = cumple banda objetivo; 1 = cumple minSep pero fuera de banda
-    cost: number;
     nearest: number;
     nearestSame: number | null;
     anchorDist: number;
-    inBand: boolean;
+    cost: number;
   }
 
-  let bestFeasible: CandidateScore | null = null;
-  let bestFallback: { cell: WorldCell; nearest: number; nearestSame: number | null; anchorDist: number } | null = null;
-
+  // Candidatas válidas: sector propio + separación mínima con toda capital.
+  const valid: Candidate[] = [];
+  let bestSeparationInSector = 0;
   for (const cell of free) {
+    if (civilizationSectorForCell(cell) !== normCiv) continue;
     let nearest = Infinity;
     for (const k of existing) {
       const d = hexDistance(cell, k);
       if (d < nearest) nearest = d;
     }
-
+    if (nearest > bestSeparationInSector) bestSeparationInSector = nearest;
+    if (existing.length > 0 && nearest < minSep) continue;
     let nearestSame: number | null = null;
     if (sameCiv.length > 0) {
       let ns = Infinity;
@@ -644,89 +612,77 @@ export function chooseHomeCellWithDiagnostics(
       }
       nearestSame = ns;
     }
-
-    const anchorDist = anchor ? hexDistance(cell, anchor) : 0;
-
-    // Prioridad 1 absoluta: separación mínima >= minSep
-    if (nearest < minSep) {
-      if (
-        !bestFallback ||
-        nearest > bestFallback.nearest ||
-        (nearest === bestFallback.nearest && anchorDist < bestFallback.anchorDist) ||
-        (nearest === bestFallback.nearest && anchorDist === bestFallback.anchorDist && cell.cellId < bestFallback.cell.cellId)
-      ) {
-        bestFallback = { cell, nearest, nearestSame, anchorDist };
-      }
-      continue;
-    }
-
-    let inBand: boolean;
-    let tier: number;
-    let cost: number;
-
-    if (sameCiv.length > 0 && nearestSame !== null) {
-      // Misma civilización: favorecer distancia [20, 30] a la misma civilización y cercanía al ancla regional
-      inBand = nearestSame >= minSep && nearestSame <= maxSep;
-      tier = inBand ? 0 : 1;
-      const bandOverflow = nearestSame > maxSep ? (nearestSame - maxSep) * 4 : 0;
-      cost = bandOverflow + anchorDist * 1.5 + Math.abs(nearestSame - idealMid) * 0.5;
-    } else if (anchor) {
-      // Primera capital de su civilización pero el ancla exacta estaba ocupada o a d < 20 de otra capital:
-      // priorizar cercanía al ancla respetando d >= 20, y desempatar hacia banda [20, 30]
-      inBand = nearest >= minSep && nearest <= maxSep;
-      tier = 0;
-      const farPenalty = nearest > maxSep ? (nearest - maxSep) * 0.15 : 0;
-      cost = anchorDist * 2 + farPenalty;
-    } else {
-      inBand = nearest >= minSep && nearest <= maxSep;
-      tier = inBand ? 0 : 1;
-      cost = Math.abs(nearest - idealMid);
-    }
-
-    if (
-      !bestFeasible ||
-      tier < bestFeasible.tier ||
-      (tier === bestFeasible.tier && cost < bestFeasible.cost) ||
-      (tier === bestFeasible.tier && cost === bestFeasible.cost && cell.cellId < bestFeasible.cell.cellId)
-    ) {
-      bestFeasible = { cell, tier, cost, nearest, nearestSame, anchorDist, inBand };
-    }
+    const anchorDist = hexDistance(cell, anchor);
+    // Preferencia: cerca del ancla y, si hay paisanos, a 20–30 de ellos.
+    const sameBandPenalty =
+      nearestSame !== null && nearestSame > 30 ? (nearestSame - 30) * 2 : 0;
+    valid.push({
+      cell,
+      nearest: existing.length === 0 ? Infinity : nearest,
+      nearestSame,
+      anchorDist,
+      cost: anchorDist + sameBandPenalty,
+    });
   }
 
-  if (bestFeasible) {
+  if (valid.length === 0) {
     return {
-      cell: bestFeasible.cell,
+      cell: null,
       civilization: normCiv,
       zoneAnchor: anchor,
-      zoneLabel: zone?.label ?? null,
-      nearestDistance: bestFeasible.nearest,
-      nearestSameCivDistance: bestFeasible.nearestSame,
-      distanceToAnchor: anchor ? bestFeasible.anchorDist : null,
-      withinTargetBand: bestFeasible.inBand,
-      meetsMinSeparation: true,
-      status: bestFeasible.inBand ? "solution_in_target_band" : "solution_min_separation_only",
-      provenInfeasible: false,
-      reason: bestFeasible.inBand
-        ? `Ubicado en la banda objetivo [${minSep}, ${maxSep}]` + (zone ? ` (${zone.label}).` : ".")
-        : `Separación mínima >= ${minSep} preservada (d_min = ${bestFeasible.nearest}); banda <= ${maxSep} no alcanzada para esta posición.`,
+      zoneLabel: zone.label,
+      nearestDistance: existing.length === 0 ? null : bestSeparationInSector,
+      nearestSameCivDistance: null,
+      distanceToAnchor: null,
+      withinTargetBand: false,
+      meetsMinSeparation: false,
+      status: "proven_infeasible_min_separation",
+      provenInfeasible: true,
+      reason:
+        `Inviabilidad demostrada: ni ampliando el círculo de nacimiento a todo el sector de ${zone.label} ` +
+        `queda una casilla libre a ≥${minSep} hex de las capitales existentes ` +
+        `(mejor separación en el sector = ${bestSeparationInSector}). No se coloca fuera de la zona.`,
+      spawnZoneRadiusUsed: null,
     };
   }
 
-  // Búsqueda exhaustiva en todas las casillas libres del mapa sin ninguna candidata con d >= minSep:
-  // inviabilidad demostrada para este siguiente reino dada la configuración actual.
+  // Ampliación automática: primer radio (25, 30, 35, …) con candidatas.
+  let radiusUsed = initialRadius;
+  let pool = valid.filter((c) => c.anchorDist <= radiusUsed);
+  while (pool.length === 0) {
+    radiusUsed += 5;
+    pool = valid.filter((c) => c.anchorDist <= radiusUsed);
+  }
+  pool.sort(
+    (a, b) =>
+      a.cost - b.cost ||
+      a.anchorDist - b.anchorDist ||
+      (a.cell.cellId < b.cell.cellId ? -1 : a.cell.cellId > b.cell.cellId ? 1 : 0)
+  );
+  const chosen = pool[0];
+  const nearest = existing.length === 0 ? null : chosen.nearest;
+  const inBand =
+    nearest === null || (nearest >= minSep && nearest <= maxSep);
+  const expanded = radiusUsed > initialRadius;
   return {
-    cell: bestFallback?.cell ?? null,
+    cell: chosen.cell,
     civilization: normCiv,
     zoneAnchor: anchor,
-    zoneLabel: zone?.label ?? null,
-    nearestDistance: bestFallback?.nearest ?? null,
-    nearestSameCivDistance: bestFallback?.nearestSame ?? null,
-    distanceToAnchor: anchor && bestFallback ? bestFallback.anchorDist : null,
-    withinTargetBand: false,
-    meetsMinSeparation: false,
-    status: "proven_infeasible_min_separation",
-    provenInfeasible: true,
-    reason: `Inviabilidad demostrada (búsqueda exhaustiva sobre ${free.length} celdas libres): ninguna celda libre cumple d >= ${minSep}; mejor separación disponible = ${bestFallback?.nearest ?? 0}.`,
+    zoneLabel: zone.label,
+    nearestDistance: nearest,
+    nearestSameCivDistance: chosen.nearestSame,
+    distanceToAnchor: chosen.anchorDist,
+    withinTargetBand: inBand,
+    meetsMinSeparation: true,
+    status: inBand ? "solution_in_target_band" : "solution_min_separation_only",
+    provenInfeasible: false,
+    reason:
+      `Capital en la zona de ${zone.label} (${chosen.cell.cellId}, a ${chosen.anchorDist} del ancla` +
+      (expanded
+        ? `; círculo de nacimiento ampliado automáticamente a radio ${radiusUsed} porque la zona estaba llena`
+        : "") +
+      `), con separación ≥${minSep} de las demás capitales.`,
+    spawnZoneRadiusUsed: radiusUsed,
   };
 }
 
@@ -2052,6 +2008,17 @@ export function canClaimTerritory(input: {
   exploredCellIds?: ReadonlySet<string>;
   ownedCount?: number;
   maxTerritories?: number;
+  /**
+   * [2026-12-17] El tope ya se validó por ciudad (100/ciudad + círculo
+   * protegido) fuera de esta función; no aplicar el antiguo tope por reino.
+   */
+  capAlreadyValidated?: boolean;
+  /**
+   * [2026-12-17] Error de tope por ciudad/círculo protegido ya calculado;
+   * se devuelve en el mismo punto que el antiguo tope (tras niebla y
+   * propietario, antes que distancia) para no filtrar capitales en niebla.
+   */
+  cityCapError?: string | null;
 }): { success: true } | { success: false; error: string } {
   const maxTerritories = input.maxTerritories ?? TERRITORIES.MAX_PER_KINGDOM;
   const ownedCount = input.ownedCount ?? input.ownedCells.length;
@@ -2066,7 +2033,11 @@ export function canClaimTerritory(input: {
   if (input.target.ownerKingdomId) {
     return { success: false, error: "El territorio ya tiene propietario; no se arrebatan territorios ocupados (P48)." };
   }
-  const capCheck = validateTerritoryAcquisition(ownedCount, 1, maxTerritories);
+  const capCheck = input.cityCapError
+    ? { allowed: false, error: input.cityCapError }
+    : input.capAlreadyValidated
+      ? { allowed: true, error: undefined }
+      : validateTerritoryAcquisition(ownedCount, 1, maxTerritories);
   if (!capCheck.allowed) {
     return {
       success: false,

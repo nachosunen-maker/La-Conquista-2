@@ -27,6 +27,14 @@ const createFoundationCaravanMutation = makeFunctionReference<'mutation'>('carav
 
 /** Contrato de `caravans:getFoundationState` (convex/caravans.ts). */
 interface FoundationState {
+  maxTerritoriesPerCity?: number;
+  cityTerritorySummary?: Array<{
+    cityKey: string;
+    name: string;
+    isCapital: boolean;
+    territoryCount: number;
+    maxTerritories: number;
+  }>;
   citiesOwned: number;
   maxCities: number;
   absoluteMaxCities: number;
@@ -257,6 +265,14 @@ export function ExpansionPanel(props: {
               quedado demasiado cerca de una ciudad fundada mientras tanto, la fundación fracasa y se
               devuelve la mitad del coste.
             </p>
+            {state.cityTerritorySummary && state.cityTerritorySummary.length > 0 && (
+              <p aria-label="Hexágonos por ciudad">
+                Hexágonos por ciudad (máximo {state.maxTerritoriesPerCity ?? 100} por ciudad):{' '}
+                {state.cityTerritorySummary
+                  .map((city) => `${city.name}: ${city.territoryCount}/${city.maxTerritories}`)
+                  .join(' · ')}
+              </p>
+            )}
             <div className="flex flex-wrap gap-1.5 pt-1" aria-label="Plazas de ciudad">
               {Array.from({ length: state.absoluteMaxCities }, (_, index) => {
                 const number = index + 1;

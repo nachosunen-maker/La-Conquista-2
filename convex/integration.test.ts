@@ -1309,7 +1309,7 @@ describe("Bloque 1: Espías, tope de 100 territorios y saneamiento", () => {
     ).rejects.toThrow(/espías no participan en marchas de ataque/i);
   });
 
-  test("respeta el tope estricto de 100 territorios en claimFreeTerritory, launchAttack y resolveMarch (neutral y enemigo)", async () => {
+  test("respeta el tope de 100 hexágonos por ciudad en claimFreeTerritory, launchAttack y resolveMarch (neutral y enemigo)", async () => {
     const t = createTestBackend();
     const attacker = await foundKingdom(t, "user-cap-atk", "Imperio Cien");
     const defender = await foundKingdom(t, "user-cap-def", "Reino Blanco");
@@ -1386,7 +1386,7 @@ describe("Bloque 1: Espías, tope de 100 territorios y saneamiento", () => {
     // 1. claimFreeTerritory bloqueado en 100
     await expect(
       attacker.asUser.mutation(api.territories.claimFreeTerritory, { kingdomId: attacker.kingdomId, cellId: adjacentFreeCellId })
-    ).rejects.toThrow(/límite máximo de 100 territorios/i);
+    ).rejects.toThrow(/100 hexágonos/i);
 
     // 2. launchAttack hacia celda neutral bloqueado en 100
     await expect(
@@ -1395,7 +1395,7 @@ describe("Bloque 1: Espías, tope de 100 territorios y saneamiento", () => {
         cellId: adjacentFreeCellId,
         units: [{ unitType: "infanteria", level: 1, count: 100 }],
       })
-    ).rejects.toThrow(/límite máximo de 100 territorios/i);
+    ).rejects.toThrow(/100 hexágonos/i);
 
     // 3. Marcha directa sobre neutral llegada con 100 territorios: no anexiona y devuelve tropas
     const neutralMarchId = await t.run(async (ctx) => {
@@ -1551,7 +1551,7 @@ describe("Bloque 2: Mapa compacto y zonas geográficas de aparición", () => {
     expect(neutralCompact.kingdomLegend).toHaveLength(0);
   });
 
-  test("los reinos posteriores aparecen agrupados por civilización manteniendo separación [40, 60] hex", async () => {
+  test("los reinos posteriores nacen en la zona de su civilización con separación 20 hex (2026-12-17)", async () => {
     const t = createTestBackend();
     const first = await t.withIdentity(identity("user-zone-1")).mutation(api.economy.getOrInitializeKingdom, {
       name: "Centro Inicial",
@@ -1576,8 +1576,8 @@ describe("Bloque 2: Mapa compacto y zonas geográficas de aparición", () => {
     const c2 = t2.territories.find((c) => c.isHome)!;
     const c3 = t3.territories.find((c) => c.isHome)!;
     const dist12 = hexDistance({ q: c1.q, r: c1.r }, { q: c2.q, r: c2.r });
-    expect(dist12).toBeGreaterThanOrEqual(40);
-    expect(dist12).toBeLessThanOrEqual(60);
+    expect(dist12).toBeGreaterThanOrEqual(20);
+    expect(dist12).toBeLessThanOrEqual(25);
     expect(hexDistance(c3, CIVILIZATION_ZONES.vikingos)).toBeLessThan(hexDistance(c3, CIVILIZATION_ZONES.romanos));
   });
 });

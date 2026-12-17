@@ -1453,7 +1453,18 @@ export const MAP = {
 } as const;
 
 export const TERRITORIES = {
-  /** Límite estricto de territorios poseídos por reino (incluye la capital). */
+  /**
+   * [2026-12-17, decisión de Nacho] Límite de hexágonos POR CIUDAD (incluye
+   * la casilla de la propia ciudad; la capital es la primera ciudad). Cada
+   * casilla conquistada se asigna a la ciudad propia más cercana; si esa
+   * ciudad ya tiene 100, la casilla no se puede conquistar (no se reasigna).
+   */
+  MAX_PER_CITY: 100,
+  /**
+   * [HISTÓRICO] Antiguo límite por reino. Solo lo siguen usando las
+   * herramientas administrativas de saneamiento/traslado anteriores a la
+   * regla por ciudad; NO usarlo para validar conquistas nuevas.
+   */
   MAX_PER_KINGDOM: 100,
   /**
    * [REBALANCEO P0 2026-12-14] Tope total del bono de producción por terreno,
@@ -1463,9 +1474,29 @@ export const TERRITORIES = {
    * territorios del reino (readTerrainBonuses en economy.ts).
    */
   MAX_TERRAIN_PRODUCTION_BONUS_PER_RESOURCE: 1.00,
-  /** Separación objetivo entre reinos al fundar (hexágonos). */
-  SPAWN_SEPARATION_MIN: 40,
+  /**
+   * [2026-12-17, decisión de Nacho] Separación mínima entre capitales al
+   * nacer un reino nuevo (hexágonos). Antes el objetivo era 40–60, pero eso
+   * no cabe dentro de las zonas por civilización.
+   */
+  SPAWN_SEPARATION_MIN: 20,
+  /** Banda objetivo superior de separación al nacer (preferencia, no frontera). */
   SPAWN_SEPARATION_MAX: 60,
+  /**
+   * [2026-12-17] Radio inicial del círculo de nacimiento alrededor del ancla
+   * de la civilización. El reino nuevo solo nace en el sector de su
+   * civilización (ancla más cercana) y dentro de este radio; si no cabe con
+   * la separación mínima, el radio se amplía automáticamente de 5 en 5
+   * hasta encontrar sitio dentro del sector. Nunca nace fuera de su sector.
+   */
+  SPAWN_ZONE_RADIUS: 25,
+  /**
+   * [2026-12-17, decisión de Nacho] Círculo protegido anti-encierro: las
+   * casillas a esta distancia o menos de una CAPITAL solo pueden ser
+   * conquistadas/reclamadas por el dueño de esa capital. Solo capitales,
+   * no ciudades fundadas por caravana.
+   */
+  CAPITAL_PROTECTED_RADIUS: 5,
 } as const;
 
 /**

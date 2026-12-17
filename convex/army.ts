@@ -42,11 +42,13 @@ import {
 import { ARMORS, DEFAULT_TACTICAL_FORMATION, MAP, MERCENARIES, MILITARY_LEVELS, REGULAR_UNIT_TYPES, STRATEGIES, TACTICAL_FORMATIONS, TAXES, TERRAINS, TERRITORIES, TIME, UNITS, UNIT_TYPES, WEAPONS, WELLBEING, type ArmorTier, type UnitType, type WeaponTier } from "./balanceConfig";
 import { civilizationArmorLabel, civilizationTrainingCostMultiplier, civilizationTrainingDurationMultiplier, civilizationUnitLabel, civilizationWeaponLabel, getCivilizationIdentity, getCivilizationPassive } from "./civilizationRules";
 import { computeMorale, starvationPhase } from "./economyExtended";
+import { calculateSimulatedKingdomResources } from "./economyAdapter";
 import type { ResourceType } from "./economyCalculations";
 import { getOrCreateTerritoryCell, patchTerritoryCell, readHomeCoord, readKnownCellIds, readPathTerrainMultiplier, readTerritoryCell } from "./territories";
+import { CAPITAL_CITY_KEY } from "./cityTerritoryRules";
+import { validateAcquisitionForKingdom } from "./cityTerritories";
 import {
   armyMarchMultiplier,
-  validateTerritoryAcquisition,
   cellId,
   hexDistance,
   hexNeighbors,
@@ -199,17 +201,45 @@ export const getArmyState = query({
     if (!isDemoRead && !isKingdomOwner(kingdom.userId, identity?.subject)) {
       throw new Error("No autorizado: solo puede consultar su propio reino.");
     }
-    const [units, queue, buildings, population] = await Promise.all([
+    const [units, queue, buildings, population, resources, populationJobs] = await Promise.all([
       readArmyUnitDocs(ctx, args.kingdomId),
       readTrainingQueue(ctx, args.kingdomId),
       ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect(),
       readPopulationDoc(ctx, args.kingdomId),
+      (ctx.db as any).query("resources").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId)).first(),
+      (ctx.db as any).query("populationJobs").withIndex("by_kingdom", (q: any) => q.eq("kingdomId", args.kingdomId)).collect(),
     ]);
     const completedTechnologies = await readCompletedTechnologyIds(ctx, args.kingdomId);
     const modifiers = computeTechnologyModifiers(completedTechnologies);
     const collection = validateBuildingCollection(buildings);
     const buildingLevels = collection.success ? collection.levels : {};
     const serverTimeMs = Date.now();
+    // [FIX 2026-12-17] Civiles libres PROYECTADOS a ahora, no el valor guardado
+    // en la última liquidación: startTraining liquida antes de comprobar y los
+    // nacimientos acumulados (30 %/día sobre el censo) aparecen de golpe, así
+    // que la pantalla marcaba 23 libres y el servidor aceptaba entrenar 200.
+    // La proyección usa el mismo motor que la liquidación; si falla (datos
+    // heredados incoherentes), se muestra el valor guardado.
+    let projectedAvailableCivil: number | null =
+      typeof population?.available === "number" ? population.available : null;
+    if (population && resources) {
+      const projection = calculateSimulatedKingdomResources({
+        kingdom: kingdom as any,
+        resources,
+        population,
+        populationJobs,
+        armyUnits: units as any,
+        buildings: buildings as any,
+        foodTier: (kingdom as any).foodTier || "normal",
+        targetTime: serverTimeMs,
+        callerUserId: identity?.subject,
+        options: { bypassAuthCheck: isDemoRead },
+        extendedProjection: { completedTechnologyIds: completedTechnologies, technologyModifiers: modifiers },
+      });
+      if (projection.success && projection.extended) {
+        projectedAvailableCivil = projection.extended.population.availableAfter;
+      }
+    }
     const summary = summarizeArmy(units);
     const slots = trainingQueueSlots(buildingLevels.cuartel ?? 0);
     const kingdomAny = kingdom as any;
@@ -243,7 +273,7 @@ export const getArmyState = query({
       },
       units,
       summary,
-      availableCivil: typeof population?.available === "number" ? population.available : null,
+      availableCivil: projectedAvailableCivil,
       trainingQueue: queue.map((entry) => ({
         ...entry,
         progressPercent: typeof entry.startedAt === "number" && typeof entry.durationMs === "number"
@@ -1011,14 +1041,12 @@ export const launchAttack = mutation({
 
     let authorizedChallengeId: Id<"challenges"> | undefined = undefined;
 
-    // [VALIDACIÓN FRONTERA + TOPE 100]: Solo permitir conquistar si es neutral adyacente a territorio propio y < 100 territorios
+    // [2026-12-17] Solo conquistar neutral adyacente, con hueco en la ciudad
+    // propia más cercana (100/ciudad) y fuera del círculo protegido ajeno.
     if (!target.ownerKingdomId) {
-      const capValidation = validateTerritoryAcquisition(ownedCellIds.size, 1, TERRITORIES.MAX_PER_KINGDOM);
-      if (!capValidation.allowed) {
-        throw new ConvexError(
-          capValidation.error ??
-            `Has alcanzado el límite máximo de ${TERRITORIES.MAX_PER_KINGDOM} territorios por reino (actuales: ${ownedCellIds.size}).`
-        );
+      const acquisition = await validateAcquisitionForKingdom(ctx, kingdom, target);
+      if (!acquisition.allowed) {
+        throw new ConvexError(acquisition.error ?? "No puedes conquistar esta casilla.");
       }
       const neighbors = hexNeighbors({ q: target.q, r: target.r }, MAP.RADIUS);
       const isAdjacentToOwned = neighbors.some((n) => ownedCoords.some((o) => o.q === n.q && o.r === n.r));
@@ -1257,22 +1285,24 @@ export async function resolveMarch(ctx: MutationCtx, marchId: Id<"armyMarches">)
 
   if (!targetCell || !targetCell.ownerKingdomId || targetCell.ownerKingdomId === march.kingdomId) {
     let capBlocked = false;
+    let acquisitionBlockNote: string | null = null;
     if (targetCell && !targetCell.ownerKingdomId) {
-      const liveOwned = await ctx.db
-        .query("territories")
-        .withIndex("by_owner", (q) => q.eq("ownerKingdomId", march.kingdomId))
-        .collect();
-      const liveOwnedIds = new Set(liveOwned.map((c) => c.cellId));
-      if (attackerKingdom.homeTerritoryId) liveOwnedIds.add(attackerKingdom.homeTerritoryId);
-
-      const capValidation = validateTerritoryAcquisition(liveOwnedIds.size, 1, TERRITORIES.MAX_PER_KINGDOM);
-      if (!capValidation.allowed) {
+      // [2026-12-17] Revalidar al llegar: 100/ciudad (ciudad más cercana)
+      // y círculo protegido de capitales ajenas.
+      const acquisition = await validateAcquisitionForKingdom(
+        ctx,
+        attackerKingdom,
+        targetCell
+      );
+      if (!acquisition.allowed) {
         capBlocked = true;
+        acquisitionBlockNote = acquisition.error ?? null;
       } else {
         await patchTerritoryCell(ctx, march.targetCellId, {
           ownerKingdomId: march.kingdomId,
           claimedAt: Date.now(),
           isHome: false,
+          cityKey: acquisition.cityKey ?? CAPITAL_CITY_KEY,
         });
         await recordMissionEvent(ctx, march.kingdomId, "territoriesClaimed", 1, false);
         const currentAttackerDoc = await ctx.db.get(march.kingdomId);
@@ -1298,7 +1328,9 @@ export async function resolveMarch(ctx: MutationCtx, marchId: Id<"armyMarches">)
         ? {
             outcome,
             crushingVictory: false,
-            note: `Límite máximo de ${TERRITORIES.MAX_PER_KINGDOM} territorios alcanzado; el territorio neutral no se ha anexionado.`,
+            note:
+              acquisitionBlockNote ??
+              `Límite de ${TERRITORIES.MAX_PER_CITY} hexágonos por ciudad alcanzado; el territorio neutral no se ha anexionado.`,
           }
         : alreadyOwnedBySelf
           ? {
@@ -1574,18 +1606,26 @@ export async function resolveMarch(ctx: MutationCtx, marchId: Id<"armyMarches">)
       // [MAESTRA P48] La capital (territorio principal) no puede ser conquistada ni perder su condición de capital.
       capitalProtected = true;
     } else {
-      const liveOwned = await ctx.db
-        .query("territories")
-        .withIndex("by_owner", (q) => q.eq("ownerKingdomId", march.kingdomId))
-        .collect();
-      const liveOwnedIds = new Set(liveOwned.map((c) => c.cellId));
-      if (attackerKingdom.homeTerritoryId) liveOwnedIds.add(attackerKingdom.homeTerritoryId);
-
-      const capValidation = validateTerritoryAcquisition(liveOwnedIds.size, 1, TERRITORIES.MAX_PER_KINGDOM);
-      if (!capValidation.allowed) {
+      // [2026-12-17] La transferencia también respeta 100/ciudad y el
+      // círculo protegido: se puede ganar la batalla, pero la casilla
+      // dentro del círculo de una capital ajena no cambia de dueño.
+      const acquisition = await validateAcquisitionForKingdom(
+        ctx,
+        attackerKingdom,
+        targetCell
+      );
+      if (!acquisition.allowed) {
         territoryCapBlocked = true;
+        if (acquisition.blockReason === "protected_circle") {
+          capitalProtected = true;
+        }
       } else {
-        await ctx.db.patch(targetCell._id, { ownerKingdomId: march.kingdomId, claimedAt: now, isHome: false });
+        await ctx.db.patch(targetCell._id, {
+          ownerKingdomId: march.kingdomId,
+          claimedAt: now,
+          isHome: false,
+          cityKey: acquisition.cityKey ?? CAPITAL_CITY_KEY,
+        });
         await recordMissionEvent(ctx, march.kingdomId, "territoriesClaimed", 1, false);
         const victorDoc = await ctx.db.get(march.kingdomId);
         if (victorDoc) {

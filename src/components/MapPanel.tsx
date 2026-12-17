@@ -806,7 +806,7 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
             {world ? (
               <>
                 {world.exploredCount.toLocaleString("es-ES")} / {staticWorld.totalCells.toLocaleString("es-ES")} regiones cartografiadas ·{" "}
-                {ownedCells.length} territorios propios · {availableSpies} espías · {availableArmyTotal} tropas disponibles
+                {ownedCells.length} territorios propios (máx. 100 por ciudad) · {availableSpies} espías · {availableArmyTotal} tropas disponibles
               </>
             ) : (
               "Cargando cartografía del mundo..."

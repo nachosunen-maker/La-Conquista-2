@@ -5,6 +5,7 @@ import {
   canClaimTerritory,
   chooseHomeCell,
   chooseHomeCellWithDiagnostics,
+  civilizationSectorForCell,
   fatigueMultiplier,
   generateWorldCells,
   hexDistance,
@@ -294,7 +295,7 @@ export function runTerritoryValidationTests(): TerritoryTestResult[] {
         civilization: "vikingos",
         existingKingdoms: existingSpawns,
       });
-      const geometry = analyzeWorldSpawnGeometry(); // canónico: R=100, banda [40, 60]
+      const geometry = analyzeWorldSpawnGeometry(100, 40, 60); // análisis geométrico histórico R=100, banda [40, 60]
 
       return [
         {
@@ -313,15 +314,17 @@ export function runTerritoryValidationTests(): TerritoryTestResult[] {
           details: `Rechazo en 100: ${!claimAtCap.success}; saneo 115→${cleanupPlan1.keptCellIds.length} (liberados=${cleanupPlan1.releasedCellIds.length}); maxDistConservada=${maxKeptDist}<=minDistLiberada=${minReleasedDist}; 2ª ejecución idempotente: ${cleanupPlan2.skipped}`,
         },
         {
-          test: "Aparición por zonas de civilización, banda [40, 60] hex y análisis geométrico por intersección real (Bloque A)",
+          test: "Aparición solo en zona de civilización, separación 20 y radio 25 (2026-12-17) + análisis geométrico (Bloque A)",
           passed:
             Object.keys(CIVILIZATION_ZONES).length === 12 &&
             rom1.cell?.q === CIVILIZATION_ZONES.romanos.q &&
             rom1.cell?.r === CIVILIZATION_ZONES.romanos.r &&
-            rom2.withinTargetBand &&
+            rom2.cell !== null &&
+            civilizationSectorForCell(rom2.cell) === "romanos" &&
             rom2.nearestDistance !== null &&
-            rom2.nearestDistance >= 40 &&
-            rom2.nearestDistance <= 60 &&
+            rom2.nearestDistance >= 20 &&
+            rom2.distanceToAnchor !== null &&
+            rom2.distanceToAnchor <= 25 &&
             vik1.cell?.q === CIVILIZATION_ZONES.vikingos.q &&
             vik1.cell?.r === CIVILIZATION_ZONES.vikingos.r &&
             geometry.totalCells === 30301 &&

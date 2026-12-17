@@ -413,7 +413,7 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
     expect(g.constructivePlacement.length).toBe(g.constructiveGreedyCountAtMinSeparation);
 
     // Geometría canónica vigente (R=100, d_min=40): disco completo 1.141, intersección mínima 400, cota 75
-    const gc = analyzeWorldSpawnGeometry();
+    const gc = analyzeWorldSpawnGeometry(100, 40, 60); // geometría histórica d_min=40
     expect(gc.totalCells).toBe(30301);
     expect(gc.exclusionDiskRadius).toBe(19);
     expect(gc.fullExclusionDiskCells).toBe(1141);
@@ -479,7 +479,7 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
       kingdomId: `k-${i}`,
       civilization: "romanos",
     }));
-    const infeasible = optimizeKingdomDistribution(reqs80, MAP.RADIUS);
+    const infeasible = optimizeKingdomDistribution(reqs80, MAP.RADIUS, { separationMin: 40, separationMax: 60 });
     expect(infeasible.status).toBe("proven_infeasible");
     expect(infeasible.upperBoundAtMinSeparation).toBe(75);
   });
@@ -523,7 +523,7 @@ describe("Bloque A — Distribución geográfica, anclas, geometría por interse
 
     expect(pureAudit.readOnlyPlan).toBe(true);
     expect(pureAudit.totalKingdoms).toBe(3);
-    expect(pureAudit.kingdomsRequiringRelocation).toBe(3);
+    expect(pureAudit.kingdomsRequiringRelocation).toBe(2); // 2026-12-17: separación 20; Roma Cercana Libre (0,64) ya está bien situada
     expect(pureAudit.pendingActivityRelocations).toBe(1);
     const pendingEntry = pureAudit.entries.find((e) => e.kingdomId === "k3")!;
     expect(pendingEntry.status).toBe("pending_activity");
@@ -757,7 +757,7 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     expect(applied.postAuditSummary.plannedRelocations).toBe(0);
   });
 
-  test("4. Reinos de la misma civilización separados por más de 60: se detectan y se agrupan en [40, 60]", async () => {
+  test("4. Reinos de la misma civilización separados por más de 60: se detectan y se agrupan en su zona (separación 20)", async () => {
     const t = convexTest(schema, modules);
     // Dos reinos romanos a distancia 64 (> 60)
     await createKingdomAt(t, "redist-far-1", "Roma Sur", "romanos", 0, 68);
@@ -775,7 +775,7 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     const postAudit = await t.query(internal.territories.auditKingdomSpawnDistributionInternal, {});
     expect(postAudit.correctlyPositionedCount).toBe(2);
     for (const e of postAudit.entries) {
-      expect(e.nearestSameCivDistance).toBeGreaterThanOrEqual(40);
+      expect(e.nearestSameCivDistance).toBeGreaterThanOrEqual(20);
       expect(e.nearestSameCivDistance).toBeLessThanOrEqual(60);
     }
   });
@@ -797,7 +797,7 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
     expect(audit1.entries.map((e) => e.proposedHomeCellId)).toEqual(audit2.entries.map((e) => e.proposedHomeCellId));
     expect(audit1.plannedRelocations).toBe(7);
     expect(audit1.globalPlanVerifiedAllPairwise).toBe(true);
-    expect(audit1.globalPlanMinPairwiseDistance).toBeGreaterThanOrEqual(40);
+    expect(audit1.globalPlanMinPairwiseDistance).toBeGreaterThanOrEqual(20);
 
     const applied = await t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
       expectedPlanFingerprint: audit1.planFingerprint,
@@ -1182,14 +1182,14 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
       for (let j = 0; j < coords.length; j++) {
         if (i === j) continue;
         const d = hexDistance(coords[i], coords[j]);
-        expect(d).toBeGreaterThanOrEqual(40);
+        expect(d).toBeGreaterThanOrEqual(20);
         if (coords[i].civ === coords[j].civ) {
           sameCount++;
           if (d < nearestSame) nearestSame = d;
         }
       }
       if (sameCount > 0) {
-        expect(nearestSame).toBeGreaterThanOrEqual(40);
+        expect(nearestSame).toBeGreaterThanOrEqual(20);
         expect(nearestSame).toBeLessThanOrEqual(60);
       }
     }
