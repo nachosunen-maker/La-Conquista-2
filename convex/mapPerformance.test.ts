@@ -76,6 +76,7 @@ function buildSyntheticVisibleCells(
       ownerColor: isOwned ? "#d4af37" : i % 37 === 0 ? "#dc2626" : null,
       isHome,
       state: isOwned ? "owned" : hasExp ? "exploring" : "explored",
+      spyExplored: true,
       canExplore: false,
       canConquer: false,
       explorationPlan: null,
@@ -854,8 +855,10 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
       expectedPlanFingerprint: audit.planFingerprint,
     });
     expect(applied.relocatedCount).toBe(1);
-    expect(applied.outcomes[0].preservedOwnedTerritoriesCount).toBe(5);
-    expect(applied.outcomes[0].finalOwnedTerritoriesCount).toBe(6);
+    // [2026-12-17, norma de Nacho] Intercambio 1×1 sin ganancia neta:
+    // 5 territorios antes y 5 después (la capital antigua se libera).
+    expect(applied.outcomes[0].preservedOwnedTerritoriesCount).toBe(4);
+    expect(applied.outcomes[0].finalOwnedTerritoriesCount).toBe(5);
 
     const afterState = await t.run(async (ctx) => {
       const k = await ctx.db.get(kingdomId);
@@ -869,8 +872,9 @@ describe("Redistribución quirúrgica de reinos existentes — 15 pruebas obliga
 
     expect(afterState.k?.homeTerritoryId).toBe("0,68");
     expect(afterState.owned.map((c) => c.cellId)).toEqual(
-      expect.arrayContaining(["0,0", "1,0", "0,1", "-1,1", "-1,0", "0,68"])
+      expect.arrayContaining(["1,0", "0,1", "-1,1", "-1,0", "0,68"])
     );
+    expect(afterState.owned.map((c) => c.cellId)).not.toContain("0,0");
     expect(afterState.owned.filter((c) => c.isHome)).toHaveLength(1);
     expect(afterState.owned.find((c) => c.isHome)?.cellId).toBe("0,68");
     expect(afterState.res?.gold).toBe(98765);
@@ -1400,7 +1404,7 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     ).rejects.toThrow(/duplicado en 'plannedRelocations'/i);
   });
 
-  test("6. Reino con 2..99 territorios reserva su antigua capital en el optimizador y la conserva tras recolocar", async () => {
+  test("6. Reino con 2..99 territorios: el optimizador reserva su antigua capital y al recolocar la libera (sin ganancia neta)", async () => {
     const t = convexTest(schema, modules);
     // k1 (vikingos) ocupa el ancla romana (0,68) y tiene además otro territorio (1,67) -> total 2 territorios
     const { kingdomId: k1 } = await createKingdomWithHome(t, "qfix-6a", "Vikingo 2 Terr", "vikingos", 0, 68);
@@ -1423,7 +1427,7 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
     const e2 = audit.entries.find((e) => e.kingdomId === String(k2))!;
     expect(e1.status).toBe("planned");
     expect(e2.status).toBe("planned");
-    // Al tener 2 territorios, k1 conserva "0,68" como territorio propio normal -> k2 NO puede recibir "0,68"
+    // El optimizador sigue reservando "0,68" de forma conservadora -> k2 NO puede recibir "0,68"
     expect(e2.proposedHomeCellId).not.toBe("0,68");
 
     const applied = await t.mutation(internal.territories.applyKingdomSpawnRelocationInternal, {
@@ -1436,9 +1440,11 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
       await ctx.db.query("territories").withIndex("by_owner", (qb) => qb.eq("ownerKingdomId", k1)).collect(),
       await ctx.db.get(k2),
     ]);
-    expect(oldCapDoc?.ownerKingdomId).toBe(k1);
+    // [2026-12-17, norma de Nacho] Al ejecutar, la capital antigua se
+    // libera siempre: k1 pasa de 2 a 2 territorios, sin +1 gratuito.
+    expect(oldCapDoc?.ownerKingdomId).toBeUndefined();
     expect(oldCapDoc?.isHome).toBe(false);
-    expect(k1Owned).toHaveLength(3);
+    expect(k1Owned).toHaveLength(2);
     expect(k2Doc?.homeTerritoryId).not.toBe("0,68");
   });
 
@@ -1911,26 +1917,27 @@ describe("Validación quirúrgica commit 241686b — 13 pruebas obligatorias", (
       plannedRelocations: [{ kingdomId, fromCellId: "0,0", toCellId: audit.entries[0].proposedHomeCellId! }],
     });
     expect(applied.relocatedCount).toBe(1);
-    expect(applied.outcomes[0].preservedOwnedTerritoriesCount).toBe(4);
-    expect(applied.outcomes[0].finalOwnedTerritoriesCount).toBe(5);
+    // [2026-12-17, norma de Nacho] Intercambio 1×1: 4 antes y 4 después.
+    expect(applied.outcomes[0].preservedOwnedTerritoriesCount).toBe(3);
+    expect(applied.outcomes[0].finalOwnedTerritoriesCount).toBe(4);
 
     const after = await captureFullSnapshot();
 
     // Documento del reino: solo cambia homeTerritoryId ("0,0" -> "0,68")
     expect(after.kDoc).toEqual({ ...before.kDoc!, homeTerritoryId: "0,68" });
 
-    // Territorios: los 4 previos mantienen id, cellId, q, r, terrain, ownerKingdomId y claimedAt;
-    // "0,0" pasa de isHome: true a isHome: false y se incorpora "0,68" con isHome: true.
-    expect(after.owned).toHaveLength(5);
-    expect(after.owned.map((c) => c.cellId)).toEqual(expect.arrayContaining(["0,0", "1,0", "0,1", "-1,0", "0,68"]));
+    // Territorios: los 3 previos no capitales mantienen id, cellId, q, r,
+    // terrain, ownerKingdomId y claimedAt; la capital antigua "0,0" se
+    // libera (intercambio 1×1 sin ganancia neta) y entra "0,68" isHome.
+    expect(after.owned).toHaveLength(4);
+    expect(after.owned.map((c) => c.cellId)).toEqual(expect.arrayContaining(["1,0", "0,1", "-1,0", "0,68"]));
+    expect(after.owned.map((c) => c.cellId)).not.toContain("0,0");
     expect(after.owned.filter((c) => c.isHome).map((c) => c.cellId)).toEqual(["0,68"]);
     for (const prevTerr of before.owned) {
+      if (prevTerr.cellId === "0,0") continue; // capital antigua liberada
       const currTerr = after.owned.find((c) => c._id === prevTerr._id)!;
       expect(currTerr).toBeDefined();
-      expect(currTerr).toEqual({
-        ...prevTerr,
-        isHome: prevTerr.cellId === "0,0" ? false : prevTerr.isHome,
-      });
+      expect(currTerr).toEqual(prevTerr);
     }
 
     // Todos los registros ajenos al traslado de capital conservados íntegramente por ID y contenido
