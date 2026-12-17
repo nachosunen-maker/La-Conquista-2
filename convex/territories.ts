@@ -2142,6 +2142,9 @@ async function executeKingdomSpawnRelocation(
 /**
  * Aplicación administrativa atómica, validada e idempotente del plan de recolocación de capitales.
  * Protegida por autorización administrativa real en servidor (ADMIN_USER_IDS).
+ * [2026-12-17] SUPERADA por convex/reopeningMigration.ts para la reapertura
+ * (zonas por civilización + recorte 100/ciudad + amnistía). No usar para
+ * mover reinos tras la reapertura: su tope histórico es 100/reino.
  */
 export const applyKingdomSpawnRelocation = mutation({
   args: {
@@ -3573,7 +3576,7 @@ export async function runTerritoryCapCleanup(
       adminIdentity: firstLog.adminIdentity,
       dryRun: firstLog.mode === "dryRun",
       mode: firstLog.mode,
-      maxAllowed: TERRITORIES.MAX_PER_KINGDOM,
+      maxAllowed: TERRITORIES.MAX_PER_CITY, // por ciudad (2026-12-17)
       kingdomsAudited: existingLogs.length,
       kingdomsModified: existingLogs.filter((l) => l.outcome === "cleaned").length,
       kingdomsBlocked: blockedCount,
@@ -3715,6 +3718,10 @@ export async function runTerritoryCapCleanup(
       .withIndex("by_owner", (q) => q.eq("ownerKingdomId", kingdom._id))
       .collect();
 
+    const foundedCities = await ctx.db
+      .query("cities")
+      .withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdom._id))
+      .collect();
     const plan = planTerritoryCapCleanup({
       ownedCells: owned.map((c) => ({
         id: String(c._id),
@@ -3725,7 +3732,8 @@ export async function runTerritoryCapCleanup(
         claimedAt: c.claimedAt,
       })),
       homeTerritoryId: kingdom.homeTerritoryId ?? null,
-      maxAllowed: TERRITORIES.MAX_PER_KINGDOM,
+      // [2026-12-17] Tope por ciudad: 100 × (capital + ciudades fundadas).
+      maxAllowed: TERRITORIES.MAX_PER_CITY * (1 + foundedCities.length),
     });
 
     const plannedReleaseSet = new Set(plan.releasedCellIds);
@@ -3862,7 +3870,7 @@ export async function runTerritoryCapCleanup(
         plannedKeptCellIds: plan.keptCellIds,
         plannedReleasedCellIds: plan.releasedCellIds,
         capitalCellId: plan.capitalCellId,
-        maxAllowed: TERRITORIES.MAX_PER_KINGDOM,
+        maxAllowed: TERRITORIES.MAX_PER_CITY, // por ciudad (2026-12-17)
         finalOwnedByKingdom: finalOwned.map(toTerritorySnapshot),
         finalInitialDocs: finalInitialDocsRaw.map((doc) => (doc ? toTerritorySnapshot(doc) : null)),
         finalKingdomHomeTerritoryId: freshKingdom.homeTerritoryId ?? null,
@@ -3964,7 +3972,7 @@ export async function runTerritoryCapCleanup(
     adminIdentity,
     dryRun,
     mode,
-    maxAllowed: TERRITORIES.MAX_PER_KINGDOM,
+    maxAllowed: TERRITORIES.MAX_PER_CITY, // por ciudad (2026-12-17)
     kingdomsAudited: targetKingdoms.length,
     kingdomsModified,
     kingdomsBlocked,

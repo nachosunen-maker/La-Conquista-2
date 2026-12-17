@@ -74,6 +74,9 @@ export default defineSchema({
       temporaryBonuses: v.optional(v.array(v.object({ type: v.string(), multiplier: v.number(), expiresAt: v.number() }))), // Misiones: bonificaciones temporales
       // Bloque G: territorio principal, reclamaciones pendientes (P47) y contador de recompensas de conquista
       homeTerritoryId: v.optional(v.string()),
+      // [2026-12-17] Marca idempotente de la ventana de reapertura.
+      reopeningMigrationId: v.optional(v.string()),
+      reopeningMigratedAt: v.optional(v.number()),
       pendingTerritoryClaims: v.optional(v.number()),
       conquestRewardsGranted: v.optional(v.number()),
     })
