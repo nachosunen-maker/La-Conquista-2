@@ -374,6 +374,7 @@ describe("Sistema de Reclutamiento y Gestión de Espías", () => {
   test("11, 12, 13 y 14. Expedición con espías disponibles, rechazo sin espías, rechazo de tropas ordinarias como espías y reserva correcta", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "spy-user-1114", "Reino Explorador");
+    await setBuildingLevel(t, kingdomId, "cuartel", 10); // tope 5 espías utilizables
     await setResourcesAndPop(t, kingdomId, { gold: 10000, food: 10000 });
     const [cell1, cell2] = await findUnexploredFrontierCells(t, kingdomId, 2);
 
@@ -463,6 +464,7 @@ describe("Sistema de Reclutamiento y Gestión de Espías", () => {
   test("16 y 18. Finalización de expedición sin pérdida ni duplicación de espías + idempotencia ante reintentos", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "spy-user-1618", "Reino Idempotente");
+    await setBuildingLevel(t, kingdomId, "cuartel", 10); // tope 5 espías utilizables
     await setResourcesAndPop(t, kingdomId, { gold: 10000, food: 10000 });
     await t.run(async (ctx) => {
       await ctx.db.insert("armyUnits", { kingdomId, unitType: "espia", level: 1, count: 2, isSpy: true });
@@ -507,6 +509,7 @@ describe("Sistema de Reclutamiento y Gestión de Espías", () => {
   test("17. Cancelación de expedición en curso devuelve espías y 50 % de recursos; rechazo de cancelación si ya venció", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "spy-user-17", "Reino Cancelación");
+    await setBuildingLevel(t, kingdomId, "cuartel", 10); // tope 5 espías utilizables
     await setResourcesAndPop(t, kingdomId, { gold: 10000, food: 10000 });
     await t.run(async (ctx) => {
       await ctx.db.insert("armyUnits", { kingdomId, unitType: "espia", level: 1, count: 2, isSpy: true });
@@ -528,10 +531,10 @@ describe("Sistema de Reclutamiento y Gestión de Espías", () => {
     expect(cancelled.refund.gold).toBe(Math.floor(expA.costs.gold * 0.5));
     expect(cancelled.refund.food).toBe(Math.floor(expA.costs.food * 0.5));
 
-    // Reintentar cancelar la misma expedición falla
-    await expect(
-      asUser.mutation(api.territories.cancelExploration, { kingdomId, expeditionId: expA.expeditionId })
-    ).rejects.toThrow(/no existe/i);
+    // Reintentar cancelar la misma expedición es idempotente (sin doble devolución)
+    const recancelled = await asUser.mutation(api.territories.cancelExploration, { kingdomId, expeditionId: expA.expeditionId });
+    expect(recancelled.success).toBe(true);
+    expect(recancelled.returnedSpies).toBe(0);
 
     const stateAfterCancel = await asUser.query(api.army.getArmyState, { kingdomId });
     expect(stateAfterCancel.spies.active).toBe(2);
@@ -922,6 +925,7 @@ describe("Concurrencia real y transacciones del ciclo completo de espías", () =
   test("Concurrencia entre cancelExploration y completeExplorationScheduled sobre expedición vencida: exclusión mutua y sin doble devolución", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "conc-exp-race", "Reino Conc Exp");
+    await setBuildingLevel(t, kingdomId, "cuartel", 10); // tope 5 espías utilizables
     await setResourcesAndPop(t, kingdomId, { gold: 10000, food: 10000 });
     await t.run(async (ctx) => {
       await ctx.db.insert("armyUnits", { kingdomId, unitType: "espia", level: 1, count: 2, isSpy: true });

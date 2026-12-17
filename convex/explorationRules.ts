@@ -80,6 +80,18 @@ export function calculateBaseExplorationCosts(distance: number): ExplorationCost
 export const MIN_EXPLORATION_DURATION_MS = EXPLORATION.MIN_DURATION_MS;
 
 /**
+ * [2026-12-17] Colaboración multi-espía: el jugador elige cuántos espías
+ * manda a una casilla con niebla y la misión se acelera dividiendo la
+ * duración base entre la raíz cuadrada del número de espías
+ * (1 espía = duración base; 4 espías = mitad; 9 = un tercio),
+ * respetando siempre la duración mínima global.
+ */
+export function explorationDurationWithSpiesMs(baseDurationMs: number, spiesCount: number): number {
+  const n = Math.max(1, Math.floor(Number.isFinite(spiesCount) ? spiesCount : 1));
+  return Math.max(MIN_EXPLORATION_DURATION_MS, Math.ceil(baseDurationMs / Math.sqrt(n)));
+}
+
+/**
  * Calcula la duración de exploración en milisegundos dividiendo por (1 + explorationSpeedBonus)
  * y respetando el mínimo global de exploración.
  */

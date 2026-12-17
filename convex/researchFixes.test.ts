@@ -845,7 +845,7 @@ describe("§6 — Bonificación centralizada de exploración (+10 % velocidad) d
   test("integración convex-test: completar spy_2, consultar mapa (getWorldMapCompact) e iniciar expedición persiste exactamente durationMs y completesAt sin alterar expediciones previas", async () => {
     const t = createTestBackend();
     const { asUser, kingdomId } = await foundKingdom(t, "u-spy2-exp", "Reino Explorador Spy2", "romanos");
-    await seedBuildings(t, kingdomId, { castillo: 3, universidad: 3, cuartel: 2 });
+    await seedBuildings(t, kingdomId, { castillo: 3, universidad: 3, cuartel: 20 }); // tope 10 espías utilizables
     const homeRes = await asUser.mutation(api.territories.ensureMyHomeTerritory, { kingdomId });
     const [hq, hr] = homeRes.homeTerritoryId!.split(",").map(Number);
 

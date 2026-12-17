@@ -401,6 +401,8 @@ describe("Paquete D y Transversal: Mapa, exploración unificada y tecnologías",
 
     await t.run(async (ctx) => {
       await ctx.db.insert("armyUnits", { kingdomId: k.kingdomId, unitType: "espia", level: 1, count: EXPLORATION.MAX_CONCURRENT_EXPEDITIONS + 2, isSpy: true });
+      const cuartelDoc = (await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", k.kingdomId)).collect()).find((b) => b.buildingType === "cuartel");
+      if (cuartelDoc) await ctx.db.patch(cuartelDoc._id, { level: 120 }); else await ctx.db.insert("buildings", { kingdomId: k.kingdomId, buildingType: "cuartel", level: 120 });
       const res = await ctx.db.query("resources").filter((q) => q.eq(q.field("kingdomId"), k.kingdomId)).first();
       if (res) await ctx.db.patch(res._id, { gold: 5000, food: 5000 });
     });

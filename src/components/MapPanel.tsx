@@ -41,8 +41,8 @@ const startExplorationMutation = makeFunctionReference<"mutation">("territories:
 // [P0 2026-12-12] Referencias a las funciones reales del servidor (contrato en
 // convex/uiContract.test.ts). La resolución de marchas es interna y programada
 // por el scheduler: la UI no la invoca, solo muestra el estado reactivo.
-const startSpyExplorationMutation = makeFunctionReference<"mutation">("territories:startSpyExploration");
 const resolveCompletedExplorationsMutation = makeFunctionReference<"mutation">("territories:resolveCompletedExplorations");
+const cancelExplorationMutation = makeFunctionReference<"mutation">("territories:cancelExploration");
 const launchAttackMutation = makeFunctionReference<"mutation">("army:launchAttack");
 
 interface ActiveExpeditionItem {
@@ -52,6 +52,7 @@ interface ActiveExpeditionItem {
   durationMs: number;
   progressPercent: number;
   isSpyMission: boolean;
+  scoutsCount?: number;
 }
 
 interface ActiveMarchItem extends RenderableMarch {
@@ -118,8 +119,9 @@ function ActiveActivitiesSection(props: {
   busy: boolean;
   onFocusCell: (cellId: string) => void;
   onResolveExpeditions: () => void;
+  onCancelExpedition: (expeditionId: string) => void;
 }) {
-  const { expeditions, marches, isOwner, busy, onFocusCell, onResolveExpeditions } = props;
+  const { expeditions, marches, isOwner, busy, onFocusCell, onResolveExpeditions, onCancelExpedition } = props;
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -170,7 +172,7 @@ function ActiveActivitiesSection(props: {
                   ) : (
                     <Compass className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                   )}
-                  {exp.isSpyMission ? "Misión de espionaje" : "Exploración"} ({exp.cellId})
+                  {exp.isSpyMission ? "Misión de espionaje" : "Exploración"} ({exp.cellId}) · {exp.scoutsCount ?? 1} espía(s)
                 </button>
                 <span className="font-mono text-[#c5b593]">
                   {ready ? "Lista" : formatDuration(remainingSec)}
@@ -182,6 +184,16 @@ function ActiveActivitiesSection(props: {
                   style={{ width: `${pct}%` }}
                 />
               </div>
+              {isOwner && !ready && (
+                <button
+                  type="button"
+                  onClick={() => onCancelExpedition(exp.expeditionId)}
+                  disabled={busy}
+                  className="self-end px-2.5 py-1 rounded-lg bg-red-950/50 hover:bg-red-900/50 border border-red-500/40 text-[11px] font-medium text-red-200 transition-colors disabled:opacity-50"
+                >
+                  Cancelar misión
+                </button>
+              )}
             </div>
           );
         })}
@@ -229,8 +241,8 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   const armyState = useQuery(getArmyStateQuery, { kingdomId }) as ArmyStateSummary | undefined;
 
   const startExploration = useMutation(startExplorationMutation);
-  const startSpyExploration = useMutation(startSpyExplorationMutation);
-  const resolveCompletedExplorations = useMutation(resolveCompletedExplorationsMutation);
+    const resolveCompletedExplorations = useMutation(resolveCompletedExplorationsMutation);
+  const cancelExploration = useMutation(cancelExplorationMutation);
   const launchAttack = useMutation(launchAttackMutation);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -246,6 +258,7 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   const [sidebarTab, setSidebarTab] = useState<"info" | "provinces" | "chronicle">("info");
 
   // Estado del formulario de marcha militar
+  const [explorationSpies, setExplorationSpies] = useState(1);
   const [marchUnits, setMarchUnits] = useState<Record<string, number>>({
     infanteria: 0,
     caballeria: 0,
@@ -699,21 +712,12 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   }, []);
 
   const handleStartExploration = useCallback(
-    (cellId: string) =>
+    (cellId: string, spiesCount: number) =>
       runAction(async () => {
-        await startExploration({ kingdomId, cellId });
-        return `Expedición enviada hacia (${cellId}).`;
+        await startExploration({ kingdomId, cellId, spiesCount });
+        return `Expedición de ${spiesCount} espía(s) enviada hacia (${cellId}).`;
       }),
     [kingdomId, runAction, startExploration]
-  );
-
-  const handleStartSpyMission = useCallback(
-    (cellId: string) =>
-      runAction(async () => {
-        await startSpyExploration({ kingdomId, cellId });
-        return `Espías despachados hacia (${cellId}).`;
-      }),
-    [kingdomId, runAction, startSpyExploration]
   );
 
   const handleResolveExpeditions = useCallback(
@@ -723,6 +727,15 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
         return `Expediciones resueltas: ${res?.count ?? 0}.`;
       }),
     [kingdomId, resolveCompletedExplorations, runAction]
+  );
+
+  const handleCancelExpedition = useCallback(
+    (expeditionId: string) =>
+      runAction(async () => {
+        const res = (await cancelExploration({ kingdomId, expeditionId })) as { message?: string } | undefined;
+        return res?.message ?? "Misión cancelada; los espías han regresado.";
+      }),
+    [kingdomId, runAction, cancelExploration]
   );
 
   const handleLaunchMarch = useCallback(
@@ -1017,33 +1030,46 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
                       {isOwner && selectedCell.state === "fog" && selectedCell.canExplore && (
                         <div className="bg-[#12100c] border border-[#342a1b] rounded-lg p-3 space-y-2.5">
                           <div className="text-xs font-semibold text-[#f3df9e]">Expedición de reconocimiento</div>
-                          {selectedCell.explorationPlan && (
-                            <div className="text-[11px] text-[#c3b290] space-y-0.5">
-                              <div>Distancia: {selectedCell.explorationPlan.distance} hexágonos</div>
-                              <div>Duración: {formatDuration(selectedCell.explorationPlan.durationSeconds)}</div>
-                              <div>
-                                Coste: {selectedCell.explorationPlan.costs.gold} oro · {selectedCell.explorationPlan.costs.food} comida
-                              </div>
-                            </div>
-                          )}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleStartExploration(selectedCell.cellId)}
-                              disabled={busy || availableSpies < 1}
-                              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#d4af37]/20 hover:bg-[#d4af37]/30 border border-[#d4af37]/50 text-xs font-semibold text-[#fbe6a2] transition-colors disabled:opacity-45"
-                            >
-                              Explorar ({availableSpies} espías)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleStartSpyMission(selectedCell.cellId)}
-                              disabled={busy || availableSpies < 1}
-                              className="min-h-[40px] px-3 py-2 rounded-lg bg-purple-950/50 hover:bg-purple-900/50 border border-purple-500/40 text-xs font-semibold text-purple-200 transition-colors disabled:opacity-45"
-                            >
-                              Misión espía
-                            </button>
-                          </div>
+                          {(() => {
+                            const chosenSpies = Math.max(1, Math.min(explorationSpies, Math.max(1, availableSpies)));
+                            const baseSeconds = selectedCell.explorationPlan?.durationSeconds ?? 0;
+                            const estimatedSeconds = Math.max(60, Math.ceil(baseSeconds / Math.sqrt(chosenSpies)));
+                            return (
+                              <>
+                                {selectedCell.explorationPlan && (
+                                  <div className="text-[11px] text-[#c3b290] space-y-0.5">
+                                    <div>Distancia: {selectedCell.explorationPlan.distance} hexágonos</div>
+                                    <div>
+                                      Coste: {selectedCell.explorationPlan.costs.gold} oro · {selectedCell.explorationPlan.costs.food} comida
+                                    </div>
+                                  </div>
+                                )}
+                                <label className="flex items-center gap-2 text-[11px] text-[#c3b290]">
+                                  Espías a enviar (disponibles: {availableSpies})
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={Math.max(1, availableSpies)}
+                                    value={chosenSpies}
+                                    disabled={busy || availableSpies < 1}
+                                    onChange={(e) => setExplorationSpies(Math.max(1, Math.min(availableSpies, Math.floor(Number(e.target.value) || 1))))}
+                                    className="w-16 rounded bg-[#0c0a08] border border-[#3a2f1d] px-2 py-1 text-[#f2e4c7]"
+                                  />
+                                </label>
+                                <div className="text-[11px] text-[#c3b290]">
+                                  Duración estimada con {chosenSpies} espía(s): {formatDuration(estimatedSeconds)} (más espías, misión más rápida)
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartExploration(selectedCell.cellId, chosenSpies)}
+                                  disabled={busy || availableSpies < 1}
+                                  className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-[#d4af37]/20 hover:bg-[#d4af37]/30 border border-[#d4af37]/50 text-xs font-semibold text-[#fbe6a2] transition-colors disabled:opacity-45"
+                                >
+                                  Explorar con {chosenSpies} espía(s)
+                                </button>
+                              </>
+                            );
+                          })()}
                         </div>
                       )}
 
@@ -1232,6 +1258,7 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
           busy={busy}
           onFocusCell={centerOnCellId}
           onResolveExpeditions={handleResolveExpeditions}
+          onCancelExpedition={handleCancelExpedition}
         />
       )}
     </section>

@@ -356,7 +356,7 @@ export const getArmyState = query({
           occupied,
           capacity,
           remaining: Math.max(0, capacity - occupied),
-          usable: Math.min(activeSpies, capacity),
+          usable: Math.min(activeSpies, Math.max(0, capacity - busySpies - woundedSpies)),
           cuartelLevel: buildingLevels.cuartel ?? 0,
         };
       })(),

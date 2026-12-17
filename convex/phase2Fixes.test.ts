@@ -364,6 +364,8 @@ describe("Corrección 3 — Niebla de guerra coherente en getWorldMapCompact", (
         isHome: false,
       });
       await ctx.db.insert("armyUnits", { kingdomId: kA.kingdomId, unitType: "espia", level: 1, count: 2, isSpy: true });
+      const cuartelDoc = (await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", kA.kingdomId)).collect()).find((b) => b.buildingType === "cuartel");
+      if (cuartelDoc) await ctx.db.patch(cuartelDoc._id, { level: 10 }); else await ctx.db.insert("buildings", { kingdomId: kA.kingdomId, buildingType: "cuartel", level: 10 });
       const res = await ctx.db.query("resources").filter((q) => q.eq(q.field("kingdomId"), kA.kingdomId)).first();
       if (res) await ctx.db.patch(res._id, { gold: 1000, food: 1000 });
     });

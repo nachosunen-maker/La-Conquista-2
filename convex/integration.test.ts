@@ -648,6 +648,8 @@ describe("Exploración del mapa y territorios libres (P22, P49)", () => {
 
     await t.run(async (ctx) => {
       await ctx.db.insert("armyUnits", { kingdomId, unitType: "espia", level: 1, count: 2, isSpy: true });
+      const cuartelDoc = (await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect()).find((b) => b.buildingType === "cuartel");
+      if (cuartelDoc) await ctx.db.patch(cuartelDoc._id, { level: 10 }); else await ctx.db.insert("buildings", { kingdomId: kingdomId, buildingType: "cuartel", level: 10 });
     });
 
     const mapBefore = await asUser.query(api.territories.getWorldMapCompact, { kingdomId });
@@ -706,6 +708,8 @@ describe("Exploración del mapa y territorios libres (P22, P49)", () => {
 
     await t.run(async (ctx) => {
       await ctx.db.insert("armyUnits", { kingdomId, unitType: "espia", level: 1, count: 2, isSpy: true });
+      const cuartelDoc = (await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect()).find((b) => b.buildingType === "cuartel");
+      if (cuartelDoc) await ctx.db.patch(cuartelDoc._id, { level: 10 }); else await ctx.db.insert("buildings", { kingdomId: kingdomId, buildingType: "cuartel", level: 10 });
     });
 
     const fullBefore = await asUser.query(api.kingdoms.getKingdomFull, { userId: "user-a" });
@@ -1107,6 +1111,8 @@ describe("Campañas militares y marchas sobre el mapa (Bloque G, P34-P41)", () =
     await t.run(async (ctx) => {
       await ctx.db.patch(kingdomId, { pendingTerritoryClaims: 3 });
       await ctx.db.insert("armyUnits", { kingdomId, unitType: "espia", level: 1, count: 1, isSpy: true });
+      const cuartelDoc = (await ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId)).collect()).find((b) => b.buildingType === "cuartel");
+      if (cuartelDoc) await ctx.db.patch(cuartelDoc._id, { level: 10 }); else await ctx.db.insert("buildings", { kingdomId: kingdomId, buildingType: "cuartel", level: 10 });
     });
     const privTerritories = await asUser.query(api.territories.getKingdomTerritories, { kingdomId });
     const [hq, hr] = privTerritories.homeTerritoryId!.split(",").map(Number);

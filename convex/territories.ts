@@ -24,7 +24,7 @@ import { isKingdomOwner, DEMO_USER_ID, isDemoAccountUserId, requireAuthorizedAdm
 import { requireOwner } from "./buildings";
 import { ensureAllKingdomsHaveColors } from "./kingdomColors";
 import { addUnits, readArmyUnitDocs, readArmyUnitsWithMigration } from "./army";
-import { isSpyUnitDoc } from "./armyRules";
+import { isSpyUnitDoc, spyCapacity } from "./armyRules";
 import { runMapReduction } from "./mapReduction";
 import { EXPLORATION, MAP, TERRAINS, TERRITORIES, type TerrainType } from "./balanceConfig";
 import {
@@ -57,6 +57,7 @@ import {
   canStartExploration,
   calculateExplorationRefund,
   computeExplorationPlan,
+  explorationDurationWithSpiesMs,
   explorationProgress,
   generateExplorationDiscovery,
   getInitialSightCellIds,
@@ -1269,6 +1270,7 @@ async function executeWorldMapCompactQuery(
         durationMs: exp.durationMs,
         progressPercent: explorationProgress(exp.startedAt, exp.durationMs, now),
         isSpyMission: exp.isSpyMission ?? false,
+        scoutsCount: exp.scoutsCount ?? 1,
       })),
       activeMarches: activeMarchesDocs.map((m) => ({
         marchId: m._id,
@@ -2300,9 +2302,28 @@ async function executeExplorationStart(
   ]);
 
   const techModifiers = computeTechnologyModifiers(completedTech);
-  const availableSpies = units
+  // [2026-12-17] Espías utilizables: tope del Cuartel (nivel ÷ 2) menos los
+  // ya en misión y los heridos. Los sobrantes heredados por encima del tope
+  // no se pueden mandar: sin esto, un reino con 113 espías y tope 8 podía
+  // lanzar exploraciones a un montón de casillas sin control.
+  const buildings = await ctx.db
+    .query("buildings")
+    .withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId))
+    .collect();
+  const cuartelLevel = buildings.find((b) => b.buildingType === "cuartel")?.level ?? 0;
+  const activeSpies = units
     .filter((u) => isSpyUnitDoc(u))
     .reduce((sum, u) => sum + Math.max(0, u.count ?? 0), 0);
+  const woundedSpies = units
+    .filter((u) => isSpyUnitDoc(u))
+    .reduce((sum, u) => sum + Math.max(0, u.wounded ?? 0), 0);
+  const busySpies = activeQueue
+    .filter((exp) => exp.isSpyMission)
+    .reduce((sum, exp) => sum + (exp.scoutsCount ?? 1), 0);
+  const availableSpies = Math.min(
+    activeSpies,
+    Math.max(0, spyCapacity(cuartelLevel) - busySpies - woundedSpies)
+  );
 
   const homeCoord = kingdom.homeTerritoryId ? parseCellId(kingdom.homeTerritoryId) : null;
   const initialSight = getInitialSightCellIds(homeCoord, EXPLORATION.INITIAL_SIGHT_RADIUS, MAP.RADIUS);
@@ -2347,12 +2368,8 @@ async function executeExplorationStart(
 
   const { plan } = check;
 
-  // Duración con colaboración multi-espía (respetando el mínimo global de exploración)
-  const collaborationFactor = 1 / Math.sqrt(spiesCount);
-  const durationMs = Math.max(
-    MIN_EXPLORATION_DURATION_MS,
-    Math.ceil(plan.durationMs * collaborationFactor)
-  );
+  // Duración con colaboración multi-espía: base ÷ √n, con mínimo global.
+  const durationMs = explorationDurationWithSpiesMs(plan.durationMs, spiesCount);
   const durationSeconds = Math.ceil(durationMs / 1000);
 
   // 6. Deducir costes de recursos de forma atómica
@@ -2401,6 +2418,7 @@ async function executeExplorationStart(
     durationSeconds,
     distance: plan.distance,
     costs: plan.costs,
+    spiesCount,
   };
 }
 
@@ -2441,7 +2459,18 @@ export const cancelExploration = mutation({
   handler: async (ctx, args) => {
     const { kingdom, userId } = await requireOwner(ctx, args.kingdomId);
     const expedition = await ctx.db.get(args.expeditionId);
-    if (!expedition || expedition.kingdomId !== args.kingdomId) {
+    if (!expedition) {
+      // [2026-12-17] Cancelación idempotente: si ya se canceló (o la tarea
+      // programada la resolvió), repetir no devuelve espías dos veces.
+      return {
+        success: true,
+        alreadyCancelled: true,
+        refund: { gold: 0, food: 0 },
+        returnedSpies: 0,
+        message: "La misión ya no estaba en curso; no se ha cambiado nada.",
+      };
+    }
+    if (expedition.kingdomId !== args.kingdomId) {
       throw new Error("La expedición de exploración no existe en este reino.");
     }
 
