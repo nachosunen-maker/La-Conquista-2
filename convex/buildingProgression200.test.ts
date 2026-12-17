@@ -932,10 +932,11 @@ describe("Punto 5 — Integración completa en backend Convex (199 -> 200 y rech
     expect(state.buildingLevels.mercado).toBe(200);
     expect(state.buildingLevels.viviendas).toBe(200);
     expect(state.residentialCapacity).toBe(100_000);
-    expect(state.catalogForLevels.castillo.nextLevel).toBeNull();
-    expect(state.catalogForLevels.castillo.castleCapSatisfied).toBe(true);
-    expect(state.catalogForLevels.viviendas.nextLevel).toBeNull();
-    expect(state.catalogForLevels.viviendas.castleCapSatisfied).toBe(true);
+    const catalogForLevels = describeCatalogForLevels(state.buildingLevels, state.constructionDurationModifier, state.constructionCostModifier);
+    expect(catalogForLevels.castillo.nextLevel).toBeNull();
+    expect(catalogForLevels.castillo.castleCapSatisfied).toBe(true);
+    expect(catalogForLevels.viviendas.nextLevel).toBeNull();
+    expect(catalogForLevels.viviendas.castleCapSatisfied).toBe(true);
 
     // Verificar efecto real de Mercado 200 en consultas del mercado y economía
     const market = await asUser.query(api.market.getMarketInfo, { kingdomId });

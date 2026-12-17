@@ -14,7 +14,7 @@ import {
   TECH_EFFECT_CAPS,
   TIME,
 } from "./balanceConfig";
-import { costsForTargetLevel, BUILDING_RULES } from "./buildingRules";
+import { costsForTargetLevel, BUILDING_RULES, describeCatalogForLevels } from "./buildingRules";
 import { getCivilizationPassive } from "./civilizationRules";
 import { effectiveKingdomStorageCapacity } from "./economyExtended";
 import {
@@ -484,7 +484,7 @@ describe("§2.4 y §2.5 — Paridad bonifiedDurationSeconds/durationMs, inmutabi
     // 4 niveles completados primero: 0.94 -> 0.89 -> 0.84 -> 0.79 -> 0.75
     await seedCompletedTechs(t, kingdomId, ["construction_4", "construction_5", "construction_6", "construction_7", "construction_8"]);
     const state = await asUser.query(api.kingdoms.getConstructionState, { kingdomId });
-    const granjaInfo = state.catalogForLevels.granja;
+    const granjaInfo = describeCatalogForLevels(state.buildingLevels, state.constructionDurationModifier, state.constructionCostModifier).granja;
     const expectedCosts = costsForTargetLevel(BUILDING_RULES.granja.costs!, 2, 0.75)!;
     expect(granjaInfo.nextCosts).toEqual(expectedCosts);
 
