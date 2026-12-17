@@ -19,14 +19,13 @@ import {
   calculateResidentialCapacity,
   constructionProgress,
   createConstructionPlan,
-  describeCatalogForLevels,
   validateBuildingCollection,
   validateConstructionCompletion,
   type ConstructionQueueEntry,
 } from "./buildingRules";
 import { getConstructionDurationModifier, readCompletedTechnologyIds, computeTechnologyModifiers } from "./technologyRules";
 import { computeProfessionEffects, PROFESSION_BUILDING_CAPACITY } from "./economyExtended";
-import { civilizationBuildingLabel, getCivilizationPassive } from "./civilizationRules";
+import { getCivilizationPassive } from "./civilizationRules";
 import type { ResourceType } from "./economyCalculations";
 
 export async function requireOwner(ctx: MutationCtx, kingdomId: Id<"kingdoms">) {
@@ -108,10 +107,11 @@ export const getConstructionState = query({
       writable: isKingdomOwner(kingdom.userId, identity?.subject),
       availableBuildingTypes: Object.keys(BUILDING_RULES),
       pendingBuildingTypes: [] as string[],
-      // [Decisión 21-10-2026] El edificio único de la civilización lleva su nombre propio (solo estética).
-      catalog: Object.fromEntries(Object.entries(BUILDING_RULES).map(([type, rule]) => [type, { ...rule, label: civilizationBuildingLabel(kingdom.civilization, type) }])),
-      catalogForLevels: describeCatalogForLevels(buildingLevels, durationModifier, techModifiers.constructionCost),
+      // [2026-12-17 eficiencia] Catálogo y catalogForLevels son estáticos/
+      // derivables en cliente (describeCatalogForLevels con estos
+      // modificadores): enviarlos costaba ~11 KB por reejecución reactiva.
       constructionDurationModifier: durationModifier,
+      constructionCostModifier: techModifiers.constructionCost,
       pendingParameters: BUILDING_PARAMETERS_PENDING,
       hasInitialBuildings: buildings.length > 0,
     };

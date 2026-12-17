@@ -44,7 +44,8 @@ import {
   VALID_FOOD_TIERS, 
   type ValidFoodTier 
 } from '../convex/economyAdapter';
-import { constructionProgress } from '../convex/buildingRules';
+import { constructionProgress, describeCatalogForLevels } from '../convex/buildingRules';
+import { civilizationBuildingLabel } from '../convex/civilizationRules';
 import { useConvexAuth, useAuthActions } from "@convex-dev/auth/react";
 import { DEMO_USER_ID } from '../convex/kingdomAccess';
 import { BUILDINGS, CIVILIZATIONS, CONSTRUCTION, DAILY_BONUS, PROFESSION_EFFECTS, REST_POLICIES } from '../convex/balanceConfig';
@@ -198,6 +199,7 @@ interface ConstructionState {
   buildingLevels?: Record<string, number>;
   jobCapacities?: Record<string, number> | null;
   constructionDurationModifier?: number;
+  constructionCostModifier?: number;
   hasInitialBuildings?: boolean;
 }
 
@@ -1675,9 +1677,11 @@ function KingdomOverviewContent() {
   const populationJobs = kingdomData?.populationJobs;
   const armyUnits = kingdomData?.armyUnits;
   const buildings = kingdomData?.buildings ?? [];
+  // [2026-12-17 eficiencia] Solo suscrito en la pestaña aldea, donde se usa:
+  // en mapa/ejército/etc. no debe reejecutarse con cada escritura propia.
   const constructionState = useQuery(
     getConstructionStateQuery,
-    kingdom ? { kingdomId: kingdom._id as any } : "skip"
+    kingdom && activeTab === 'aldea' ? { kingdomId: kingdom._id as any } : "skip"
   ) as ConstructionState | undefined;
   const parliamentBadge = useQuery(
     getParliamentBadgeQuery,
@@ -1685,7 +1689,7 @@ function KingdomOverviewContent() {
   ) as { badgeCount: number } | undefined;
   const outageCompStatus = useQuery(
     getOutageCompensationStatusQuery,
-    isAuthenticated && viewer ? {} : "skip"
+    isAuthenticated && viewer && activeTab === 'aldea' ? {} : "skip"
   ) as OutageCompensationStatus | undefined;
 
   // Mutaciones autoritativas del Bloque B.8
@@ -2075,9 +2079,23 @@ function KingdomOverviewContent() {
   // Etiquetas de edificios memoizadas (prop estable para paneles lazy con memo).
   const buildingLabels = useMemo<Record<string, string>>(
     () => Object.fromEntries(
-      Object.entries(constructionState?.catalog ?? {}).map(([type, rule]) => [type, rule.label])
+      Object.keys(BUILDINGS).map((type) => [type, civilizationBuildingLabel(kingdom?.civilization, type)])
     ),
-    [constructionState?.catalog]
+    [kingdom?.civilization]
+  );
+  // Niveles derivados de getKingdomFull (ya suscrito): Universidad no
+  // necesita la consulta de construcción solo para esto.
+  const derivedBuildingLevels = useMemo<Record<string, number>>(
+    () => Object.fromEntries(buildings.map((b: any) => [b.buildingType, b.level])),
+    [buildings]
+  );
+  const catalogForLevels = useMemo(
+    () => describeCatalogForLevels(
+      constructionState?.buildingLevels ?? derivedBuildingLevels,
+      constructionState?.constructionDurationModifier ?? 1,
+      constructionState?.constructionCostModifier ?? 1
+    ),
+    [constructionState?.buildingLevels, constructionState?.constructionDurationModifier, constructionState?.constructionCostModifier, derivedBuildingLevels]
   );
   const marketResources = useMemo(
     () => (resources ? {
@@ -2352,7 +2370,7 @@ function KingdomOverviewContent() {
       )}
       {activeTab === 'universidad' && (
         <Suspense fallback={<PanelLoadingFallback />}>
-          <UniversityPanel kingdomId={kingdom._id} isOwner={isOwner} buildingLabels={buildingLabels} buildingLevels={constructionState?.buildingLevels} />
+          <UniversityPanel kingdomId={kingdom._id} isOwner={isOwner} buildingLabels={buildingLabels} buildingLevels={derivedBuildingLevels} />
         </Suspense>
       )}
       {activeTab === 'expansion' && (
@@ -2431,7 +2449,7 @@ function KingdomOverviewContent() {
           isOwner={isOwner}
           resources={marketResources}
           storageCapacity={lastSettlement?.storageCapacity ?? null}
-          buildingLevels={constructionState?.buildingLevels}
+          buildingLevels={derivedBuildingLevels}
         />
       </Suspense>
 
@@ -2475,7 +2493,7 @@ function KingdomOverviewContent() {
                   {capacityPop !== null ? capacityPop.toLocaleString('es-ES') : 'Sin dato'}
                 </span>
                 <span className="text-[10px] text-[#695d4c] block mt-0.5">
-                  plazas en viviendas ({(constructionState?.catalog?.viviendas?.residentialCapacityPerLevel ?? BUILDINGS.viviendas.residentialCapacityPerLevel).toLocaleString('es-ES')} por nivel)
+                  plazas en viviendas ({BUILDINGS.viviendas.residentialCapacityPerLevel.toLocaleString('es-ES')} por nivel)
                 </span>
               </div>
               <div className="bg-[#19150f] p-3 rounded-lg border border-[#2c2419]">
@@ -2833,7 +2851,7 @@ function KingdomOverviewContent() {
               {/* Lista compacta de edificios de la subcategoría */}
               <div className="space-y-2">
                 {category.types.map((type) => {
-                  const entry = constructionState?.catalogForLevels?.[type];
+                  const entry = catalogForLevels[type];
                   const staticConfig = BUILDINGS[type];
                   const label = entry?.label ?? staticConfig?.label ?? type;
 

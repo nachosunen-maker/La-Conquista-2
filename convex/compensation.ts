@@ -113,12 +113,16 @@ async function findOwnedFoundedKingdom(ctx: QueryCtx | MutationCtx, userId: stri
     .withIndex("by_user_id", (q) => q.eq("userId", userId))
     .collect();
 
-  const all = await ctx.db.query("kingdoms").collect();
-  const seen = new Set(direct.map((k) => String(k._id)));
+  // [2026-12-17 eficiencia] No escanear todos los reinos si el índice ya
+  // encontró candidatos: el escaneo metía todos los reinos en el conjunto
+  // de lectura reactivo y cualquier escritura ajena reejecutaba esta
+  // consulta para todos los conectados. Solo se escanea como último
+  // recurso heredado (userId con sufijo de sesión) si el índice no da nada.
   const candidates = [...direct];
-  for (const k of all) {
-    if (!seen.has(String(k._id)) && canonicalUserId(k.userId) === userId) {
-      candidates.push(k);
+  if (candidates.length === 0) {
+    const all = await ctx.db.query("kingdoms").collect();
+    for (const k of all) {
+      if (canonicalUserId(k.userId) === userId) candidates.push(k);
     }
   }
 

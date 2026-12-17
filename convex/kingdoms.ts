@@ -74,12 +74,9 @@ export const getKingdomFull = query({
       .withIndex("by_kingdom", (q: any) => q.eq("kingdomId", kingdomId))
       .collect();
 
-    // 8. Tecnologías: progreso por reino (Bloque C)
-    const technologies = await ctx.db
-      .query("technologyProgress")
-      .withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId))
-      .collect();
-
+    // [2026-12-17 eficiencia] Sin tecnologías: la interfaz no las usa aquí
+    // (Universidad tiene su consulta) y leerlas reejecutaba esta respuesta
+    // con cada investigación.
     const kingdomPopulation = kingdom as any;
     const populationFallback = createAggregatePopulationFallback(
       kingdomId,
@@ -98,7 +95,6 @@ export const getKingdomFull = query({
       armyUnits,
       buildings,
       constructionQueue,
-      technologies,
     };
   },
 });

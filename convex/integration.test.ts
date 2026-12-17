@@ -8,6 +8,7 @@ import { api, internal } from "./_generated/api";
 import { createTestBackend } from "./test.setup";
 import { INITIAL_BUILDINGS, TIME, BUILDINGS, UNITS, DAILY_BONUS, PARLIAMENT, RESOURCE_PRODUCTION_MULTIPLIERS, PRODUCTION_PER_WORKER_PER_DAY, TERRITORIES, TERRAINS, OUTAGE_COMPENSATION, CIVILIZATION_ZONES } from "./balanceConfig";
 import { costsForTargetLevel, BUILDING_RULES } from "./buildingRules";
+import { civilizationBuildingLabel } from "./civilizationRules";
 import { DEMO_USER_ID } from "./kingdomAccess";
 import { ensureHomeTerritory } from "./territories";
 import { generateWorldCells, hexDistance } from "./territoryRules";
@@ -274,8 +275,9 @@ describe("Singularidades por civilización (decisión 21-10-2026)", () => {
 
     const { asUser: roman, kingdomId } = await foundKingdom(t, "user-rom", "Roma");
     const construction = await roman.query(api.kingdoms.getConstructionState, { kingdomId });
-    expect(construction.catalog.cuartel.label).toBe(`Castra (${BUILDINGS.cuartel.label})`);
-    expect(construction.catalog.granja.label).toBe(BUILDINGS.granja.label);
+    expect(construction).not.toHaveProperty("catalog");
+    expect(civilizationBuildingLabel("romanos", "cuartel")).toBe(`Castra (${BUILDINGS.cuartel.label})`);
+    expect(civilizationBuildingLabel("romanos", "granja")).toBe(BUILDINGS.granja.label);
     const civs = await t.query(api.civilizations.listCivilizations, {});
     expect(civs.profiles.find((p: any) => p.id === "navajos")?.pendingDesign).toBe(false);
     expect(civs.profiles.find((p: any) => p.id === "navajos")?.identity?.signatureUnit.name).toBe("Rastreador Diné");

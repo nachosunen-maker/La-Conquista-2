@@ -411,7 +411,9 @@ export default defineSchema({
       seenAt: v.optional(v.number()),
     })
       .index("by_kingdom", ["kingdomId"])
-      .index("by_kingdom_and_progress", ["kingdomId", "progressId"]),
+      .index("by_kingdom_and_progress", ["kingdomId", "progressId"])
+      // [2026-12-17 eficiencia] Celebraciones pendientes sin leer todo el historial.
+      .index("by_kingdom_reward_seen", ["kingdomId", "rewardGranted", "seenAt"]),
     missionCounters: defineTable({
       kingdomId: v.id("kingdoms"),
       dayKey: v.string(),

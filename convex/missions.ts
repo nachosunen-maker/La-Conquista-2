@@ -471,7 +471,12 @@ export const getMissionCelebrations = query({
   handler: async (ctx, args) => {
     const { owner } = await assertReadable(ctx, args.kingdomId);
     if (!owner) return [];
-    const progress = await readProgress(ctx, args.kingdomId);
+    // Solo pendientes de ver vía índice: no leer todo el historial de
+    // misiones en una suscripción siempre montada.
+    const progress = await ctx.db
+      .query("missionProgress")
+      .withIndex("by_kingdom_reward_seen", (q) => q.eq("kingdomId", args.kingdomId).eq("rewardGranted", true).eq("seenAt", undefined))
+      .collect();
     return progress
       .filter((doc) => doc.rewardGranted && !doc.seenAt)
       .sort((a, b) => a.completedAt - b.completedAt)
