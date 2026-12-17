@@ -54,6 +54,7 @@ import {
   type HexCoord,
 } from "./territoryRules";
 import { CAPITAL_CITY_KEY, nearestKingdomCity, type KingdomCity } from "./cityTerritoryRules";
+import { REOPENING_FOG_NOTE } from "./explorationRules";
 import { normalizeCivilizationId } from "./civilizationRules";
 
 export const REOPENING_OPERATION_ID = "reapertura-2026-12";
@@ -1015,9 +1016,13 @@ async function executeBatch(
         const visible = visibleCells(plan);
         const slice = visible.slice(cursor, cursor + remaining);
         for (const cellId of slice) {
+          // [2026-12-17, norma de Nacho] Visión, no exploración con espía:
+          // origen "reopening" para que estas filas den visión sin habilitar
+          // la conquista (cada casilla nueva exige espía y después ejército).
           await ctx.db.insert("exploredTerritories", {
             kingdomId: plan.kingdomId, cellId, discoveredAt: plan.reopenAt,
-            discoveryNote: "Reapertura: entorno de la nueva capital",
+            discoveryNote: REOPENING_FOG_NOTE,
+            source: "reopening",
           });
           summary.fogRowsInserted++; writes++;
         }
