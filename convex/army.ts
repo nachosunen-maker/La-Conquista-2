@@ -46,7 +46,7 @@ import { civilizationArmorLabel, civilizationTrainingCostMultiplier, civilizatio
 import { computeMorale, starvationPhase } from "./economyExtended";
 import { calculateSimulatedKingdomResources } from "./economyAdapter";
 import type { ResourceType } from "./economyCalculations";
-import { getOrCreateTerritoryCell, patchTerritoryCell, readHomeCoord, readKnownCellIds, readPathTerrainMultiplier, readTerritoryCell } from "./territories";
+import { getOrCreateTerritoryCell, hasSpyExploredCell, patchTerritoryCell, readHomeCoord, readPathTerrainMultiplier, readTerritoryCell, resolveExpiredExpeditions } from "./territories";
 import { CAPITAL_CITY_KEY } from "./cityTerritoryRules";
 import { validateAcquisitionForKingdom } from "./cityTerritories";
 import {
@@ -1074,9 +1074,14 @@ export const launchAttack = mutation({
     if (!target) throw new Error("El territorio objetivo no existe en el mapa.");
     if (target.ownerKingdomId && String(target.ownerKingdomId) === String(args.kingdomId)) throw new Error("No puedes atacar ni marchar sobre tu propio territorio.");
 
-    const knownSet = await readKnownCellIds(ctx, args.kingdomId);
-    if (!knownSet.has(args.cellId)) {
-      throw new Error("El territorio objetivo debe estar explorado o descubierto por expedición/espionaje antes de poder enviar tropas.");
+    // [2026-12-17, norma de Nacho] Primero espía, después ejército: la
+    // casilla debe constar explorada con una misión de espía completada.
+    // Verla no basta: ni la vista inicial radio 1 alrededor de la capital ni
+    // la visión radio 5 de la reapertura habilitan la conquista. Las
+    // misiones de espía ya vencidas se registran antes de comprobar.
+    await resolveExpiredExpeditions(ctx, args.kingdomId, now);
+    if (!(await hasSpyExploredCell(ctx, args.kingdomId, args.cellId))) {
+      throw new Error("La casilla debe estar explorada con un espía (misión completada) antes de enviar tropas; verla en el mapa no basta.");
     }
 
     const homeCoord = await readHomeCoord(ctx, args.kingdomId);
@@ -1314,9 +1319,13 @@ async function resolveBattleSideMorale(
 }
 
 /**
- * [2026-12-17, regla de Nacho] Adquisición territorial solo con tropas,
- * adyacente a territorio/ciudad propia y casilla despejada de niebla.
- * Se revalida al llegar la marcha (también marchas heredadas).
+ * [2026-12-17, norma de Nacho] Cada casilla nueva hasta el tope de
+ * 100/ciudad: primero explorada con espías (misión completada registrada),
+ * después conquistada con marcha de ejército adyacente a territorio/ciudad
+ * propia. Verla (vista inicial radio 1, visión de reapertura radio 5) no
+ * basta. Se revalida al llegar la marcha (también marchas heredadas), tanto
+ * en conquista neutral como en transferencia tras victoria. Poseer ya una
+ * casilla no exige re-explorarla: esto solo se aplica al ganarla.
  */
 async function validateTerritoryAcquisitionRule(
   ctx: MutationCtx,
@@ -1329,9 +1338,9 @@ async function validateTerritoryAcquisitionRule(
   if (troopCount < 1) {
     return "Hay que mandar al menos una unidad de tropas para conquistar un territorio.";
   }
-  const knownSet = await readKnownCellIds(ctx, kingdomId);
-  if (!knownSet.has(target.cellId)) {
-    return "La casilla debe estar despejada de la niebla con un espía antes de conquistarla.";
+  await resolveExpiredExpeditions(ctx, kingdomId);
+  if (!(await hasSpyExploredCell(ctx, kingdomId, target.cellId))) {
+    return "La casilla debe estar explorada con un espía (misión completada) antes de conquistarla; verla en el mapa no basta.";
   }
   const [ownedDocs, cities, homeCoord] = await Promise.all([
     ctx.db.query("territories").withIndex("by_owner", (q) => q.eq("ownerKingdomId", kingdomId)).collect(),

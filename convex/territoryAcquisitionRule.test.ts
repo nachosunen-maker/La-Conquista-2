@@ -1,7 +1,8 @@
 /**
- * [2026-12-17, regla de Nacho] No se puede reclamar un territorio así
- * sin más: hay que mandar una unidad de tropas, adyacente al reino o
- * ciudad y con la casilla despejada de la niebla con un espía.
+ * [2026-12-17, norma de Nacho] Cada casilla nueva hasta el tope de
+ * 100/ciudad: primero explorada con espías (misión completada), después
+ * conquistada con marcha de ejército adyacente. Verla (vista inicial radio
+ * 1) no basta. La cobertura completa está en spyConquestRule.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
@@ -40,8 +41,11 @@ describe("regla de adquisición territorial 2026-12-17", () => {
     ).rejects.toThrow(/marcha con tropas/i);
   });
 
-  test("marcha neutral sin tropas rechazada", async () => {
-    const { asUser, kingdomId, hq, hr } = await setup();
+  test("marcha neutral sin tropas rechazada aunque esté explorada con espía", async () => {
+    const { t, asUser, kingdomId, hq, hr } = await setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("exploredTerritories", { kingdomId, cellId: `${hq + 1},${hr}`, discoveredAt: T0, source: "spy" });
+    });
     await expect(
       asUser.mutation(api.army.launchAttack, { kingdomId, cellId: `${hq + 1},${hr}`, units: [] })
     ).rejects.toThrow(/al menos un tipo de tropa/i);
@@ -64,12 +68,15 @@ describe("regla de adquisición territorial 2026-12-17", () => {
         kingdomId, cellId: `${hq},${hr - 20}`,
         units: [{ unitType: "infanteria", level: 1, count: 5 }],
       })
-    ).rejects.toThrow(/explorado|descubierto|niebla/i);
+    ).rejects.toThrow(/explorada con un espía/i);
   });
 
-  test("camino válido: adyacente + despejada + con tropas conquista al llegar", async () => {
+  test("camino válido: adyacente + explorada con espía + con tropas conquista al llegar", async () => {
     const { t, asUser, kingdomId, hq, hr } = await setup();
     const target = `${hq + 1},${hr}`;
+    await t.run(async (ctx) => {
+      await ctx.db.insert("exploredTerritories", { kingdomId, cellId: target, discoveredAt: T0, source: "spy" });
+    });
     const march = await asUser.mutation(api.army.launchAttack, {
       kingdomId, cellId: target,
       units: [{ unitType: "infanteria", level: 1, count: 5 }],

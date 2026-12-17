@@ -1009,12 +1009,16 @@ describe("Concurrencia real y transacciones del ciclo completo de espías", () =
       await ctx.db.insert("armyUnits", { kingdomId, unitType: "espia", level: 1, count: 2, isSpy: true });
     });
 
-    // Celda adyacente a la capital (ya conocida por visión inicial radio 1)
+    // Celda adyacente a la capital, explorada con espía (verla por la vista
+    // inicial radio 1 no basta desde la norma 2026-12-17: primero espía,
+    // después ejército; y el espía no es tropa conquistadora).
     const adjacentCellId = await t.run(async (ctx) => {
       const k = await ctx.db.get(kingdomId);
       const home = k?.homeTerritoryId ? parseCellId(k.homeTerritoryId) : { q: 0, r: 0 };
       const neighbor = hexNeighbors(home ?? { q: 0, r: 0 }, MAP.RADIUS)[0];
-      return cellId(neighbor.q, neighbor.r);
+      const id = cellId(neighbor.q, neighbor.r);
+      await ctx.db.insert("exploredTerritories", { kingdomId, cellId: id, discoveredAt: Date.now(), source: "spy" });
+      return id;
     });
 
     await expect(

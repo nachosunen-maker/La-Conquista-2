@@ -325,6 +325,7 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
       ownerColor: null,
       isHome: false,
       state: "fog",
+      spyExplored: false,
       canExplore: false,
       canConquer: false,
       explorationPlan: null,
@@ -772,15 +773,18 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
       ? TERRAINS[selectedCell.terrain as TerrainType]
       : null;
 
-  // [P0 2026-12-12] Marcha manual solo sobre tierra neutral explorada y
+  // [2026-12-17, norma de Nacho] Primero espía, después ejército: la marcha
+  // manual solo se ofrece sobre tierra neutral explorada CON ESPÍAS y
   // adyacente a territorio propio (misma regla que valida el servidor).
-  // Contra un rival no se ofrece marcha: el combate PvP es pactado en el
-  // Parlamento.
+  // Verla (vista inicial / reapertura) no basta: en ese caso se ofrece la
+  // misión de espía. Contra un rival no se ofrece marcha: el combate PvP es
+  // pactado en el Parlamento.
   const isSelectedRivalCell =
     selectedCell !== null && selectedCell.state === "explored" && Boolean(selectedCell.ownerKingdomId);
   const isSelectedNeutralAdjacent =
     selectedCell !== null &&
     selectedCell.state === "explored" &&
+    selectedCell.spyExplored &&
     !selectedCell.ownerKingdomId &&
     ownedCoords.some((c) => {
       const dq = selectedCell.q - c.q;
@@ -1027,9 +1031,15 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
                       )}
 
                       {/* Exploración de celda fronteriza */}
-                      {isOwner && selectedCell.state === "fog" && selectedCell.canExplore && (
+                      {isOwner && selectedCell.canExplore && (
                         <div className="bg-[#12100c] border border-[#342a1b] rounded-lg p-3 space-y-2.5">
                           <div className="text-xs font-semibold text-[#f3df9e]">Expedición de reconocimiento</div>
+                          {selectedCell.state === "explored" && (
+                            <p className="text-[11px] text-[#c3b290]">
+                              Esta casilla ya se ve en el mapa, pero aún no está explorada con espías:
+                              hace falta completar la misión antes de poder conquistarla con ejército.
+                            </p>
+                          )}
                           {(() => {
                             const chosenSpies = Math.max(1, Math.min(explorationSpies, Math.max(1, availableSpies)));
                             const baseSeconds = selectedCell.explorationPlan?.durationSeconds ?? 0;
@@ -1143,6 +1153,7 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
                       {/* Neutral explorado pero no adyacente */}
                       {isOwner &&
                         selectedCell.state === "explored" &&
+                        selectedCell.spyExplored &&
                         !selectedCell.ownerKingdomId &&
                         !isSelectedNeutralAdjacent && (
                           <p className="text-[11px] text-[#b89f94]">

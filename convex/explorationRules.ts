@@ -16,6 +16,40 @@ import { applyCivilizationExploration } from "./civilizationRules";
 
 export type CellExplorationState = "owned" | "explored" | "exploring" | "fog";
 
+/**
+ * [2026-12-17, norma de Nacho] Ver una casilla NO es haberla explorado con
+ * espías, y solo lo segundo habilita conquistarla con ejército (cada casilla
+ * nueva hasta el tope de 100/ciudad: primero misión de espía completada,
+ * después marcha de tropas adyacente; ningún camino automático o gratuito
+ * concede territorios).
+ *
+ * Origen (`source`) de cada fila de `exploredTerritories`:
+ * - `"spy"`: misión de espía completada (`completeExpedition`). Único origen
+ *   que cuenta como «despejada con espía» a efectos de conquista.
+ * - `"reopening"`: visión concedida por la migración de reapertura (disco
+ *   radio 5 alrededor de la capital + casillas propias). Da visión, no
+ *   habilita conquista: hay que mandar igualmente el espía.
+ * - `"expedition"`: expedición heredada sin espías; tampoco habilita.
+ *
+ * Filas heredadas sin `source` (anteriores a esta marca): la reapertura del
+ * 2026-12-17 borró toda la niebla previa e insertó su visión con la nota
+ * `REOPENING_FOG_NOTE`, así que una fila sin marca con esa nota es visión de
+ * migración y una fila sin marca con cualquier otra nota (o sin nota) solo
+ * pudo nacer de una misión de espía completada tras la reapertura, el único
+ * otro escritor de la tabla. Ese es el criterio documentado para lo heredado.
+ */
+export const REOPENING_FOG_NOTE = "Reapertura: entorno de la nueva capital";
+
+export type ExploredTerritorySource = "spy" | "reopening" | "expedition";
+
+export function isSpyExploredRecord(record: {
+  source?: string | null;
+  discoveryNote?: string | null;
+}): boolean {
+  if (record.source) return record.source === "spy";
+  return record.discoveryNote !== REOPENING_FOG_NOTE;
+}
+
 export interface ExplorationCosts {
   gold: number;
   food: number;
@@ -156,11 +190,16 @@ export function computeExplorationPlan(input: {
  * Valida si una celda puede ser explorada por el reino.
  * Exige:
  * 1. Estar dentro del mundo.
- * 2. No estar ya poseída ni explorada.
+ * 2. No estar ya poseída ni explorada CON ESPÍAS. [2026-12-17] Verla (vista
+ *    inicial radio 1 o visión de la reapertura radio 5) no basta para
+ *    conquistarla, así que sí se puede mandar el espía a una casilla visible
+ *    aún no explorada con espías; sin esto, el anillo adyacente a la capital
+ *    sería inconquistable para siempre.
  * 3. No tener ya una expedición en camino.
  * 4. No exceder el límite de expediciones activas.
- * 5. Adyacencia: debe limitar con al menos una celda ya conocida/poseída (expansión de frontera).
- * 6. Disponer de población civil libre y recursos suficientes (costes progresivos según distancia logística).
+ * 5. Adyacencia: debe limitar con al menos una celda ya conocida/poseída
+ *    (expansión de frontera), o ser ya visible para el reino.
+ * 6. Disponer de espías y recursos suficientes (costes progresivos según distancia logística).
  */
 export function canStartExploration(input: {
   targetCoord: HexCoord;
@@ -168,6 +207,10 @@ export function canStartExploration(input: {
   knownCellIds: ReadonlySet<string>;
   activeCellIds: ReadonlySet<string>;
   ownedCoords: ReadonlyArray<HexCoord>;
+  /** Casillas con misión de espía completada; si se omite, se usa el criterio heredado (conocida = explorada). */
+  spyExploredCellIds?: ReadonlySet<string>;
+  /** Casillas poseídas; si se omite, se usa el criterio heredado. */
+  ownedCellIds?: ReadonlySet<string>;
   availableCivil?: number;
   availableSpies?: number;
   currentResources: { gold: number; food: number };
@@ -183,7 +226,14 @@ export function canStartExploration(input: {
     return { success: false, error: "La celda seleccionada está fuera de los límites del mapa conocido." };
   }
 
-  if (input.knownCellIds.has(input.targetCellId)) {
+  if (input.spyExploredCellIds || input.ownedCellIds) {
+    if (input.ownedCellIds?.has(input.targetCellId)) {
+      return { success: false, error: "Este territorio ya es de tu reino; no necesita exploración con espías." };
+    }
+    if (input.spyExploredCellIds?.has(input.targetCellId)) {
+      return { success: false, error: "Este territorio ya ha sido explorado con espías por tu reino." };
+    }
+  } else if (input.knownCellIds.has(input.targetCellId)) {
     return { success: false, error: "Este territorio ya ha sido explorado y cartografiado por tu reino." };
   }
 
@@ -198,9 +248,13 @@ export function canStartExploration(input: {
     };
   }
 
-  // Comprobar adyacencia a territorios conocidos (expansión desde las fronteras)
+  // Comprobar adyacencia a territorios conocidos (expansión desde las
+  // fronteras). Una casilla ya visible (vista inicial / reapertura) no
+  // necesita frontera: ya se ve, solo falta explorarla con espías.
   const neighbors = hexNeighbors(input.targetCoord, worldRadius);
-  const bordersKnown = neighbors.some((n) => input.knownCellIds.has(cellId(n.q, n.r)));
+  const bordersKnown =
+    input.knownCellIds.has(input.targetCellId) ||
+    neighbors.some((n) => input.knownCellIds.has(cellId(n.q, n.r)));
   if (!bordersKnown) {
     return {
       success: false,

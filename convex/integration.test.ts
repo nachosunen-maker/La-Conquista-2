@@ -1307,6 +1307,13 @@ describe("Bloque 1: Espías, tope de 100 territorios y saneamiento", () => {
 
     const atkT = await attacker.asUser.query(api.territories.getKingdomTerritories, { kingdomId: attacker.kingdomId });
     const [ahq, ahr] = atkT.homeTerritoryId!.split(",").map(Number);
+    // [2026-12-17, norma de Nacho] La adyacente consta explorada con espía
+    // (verla por vista inicial no basta) y aun así el espía no conquista.
+    await t.run(async (ctx) => {
+      await ctx.db.insert("exploredTerritories", {
+        kingdomId: attacker.kingdomId, cellId: `${ahq + 1},${ahr}`, discoveredAt: T0, source: "spy",
+      });
+    });
     await expect(
       attacker.asUser.mutation(api.army.launchAttack, {
         kingdomId: attacker.kingdomId,

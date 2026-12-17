@@ -61,6 +61,7 @@ import {
   explorationProgress,
   generateExplorationDiscovery,
   getInitialSightCellIds,
+  isSpyExploredRecord,
   MIN_EXPLORATION_DURATION_MS,
   type CellExplorationState,
 } from "./explorationRules";
@@ -500,6 +501,13 @@ export async function distanceBetweenKingdoms(ctx: QueryCtx | MutationCtx, a: Id
  * 2. Celdas dentro del radio de visión inicial alrededor del territorio principal.
  * 3. Celdas exploradas registradas en 'exploredTerritories'.
  * 4. Celdas con expediciones vencidas o completadas en 'explorationQueue'.
+ *
+ * [2026-12-17, norma de Nacho] «Conocida» es solo visión (niebla despejada
+ * en el mapa, descubrir reinos, destino de caravana de fundación). NO
+ * habilita conquistar: para eso hace falta `readSpyExploredCellIds` /
+ * `hasSpyExploredCell` (misión de espía completada sobre esa casilla). La
+ * vista inicial radio 1 y la visión de la reapertura radio 5 dan visión,
+ * nunca propiedad ni derecho de conquista.
  */
 export async function readKnownCellIds(
   ctx: QueryCtx | MutationCtx,
@@ -548,6 +556,38 @@ export async function readKnownCellIds(
   }
 
   return knownIds;
+}
+
+/**
+ * [2026-12-17, norma de Nacho] Casillas exploradas CON ESPÍAS (misión de
+ * espía completada registrada en `exploredTerritories` con origen "spy" o
+ * criterio heredado de `isSpyExploredRecord`). Es el requisito previo de
+ * toda conquista con ejército, neutral o por transferencia tras victoria.
+ * Poseer una casilla no exige re-explorarla: esto solo se consulta para
+ * ganar una casilla nueva.
+ */
+export async function readSpyExploredCellIds(
+  ctx: QueryCtx | MutationCtx,
+  kingdomId: Id<"kingdoms">
+): Promise<Set<string>> {
+  const records = await ctx.db
+    .query("exploredTerritories")
+    .withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId))
+    .collect();
+  return new Set(records.filter(isSpyExploredRecord).map((r) => String(r.cellId)));
+}
+
+/** ¿Consta esta casilla explorada con espías por el reino? Ver `readSpyExploredCellIds`. */
+export async function hasSpyExploredCell(
+  ctx: QueryCtx | MutationCtx,
+  kingdomId: Id<"kingdoms">,
+  cellIdStr: string
+): Promise<boolean> {
+  const records = await ctx.db
+    .query("exploredTerritories")
+    .withIndex("by_kingdom_and_cell", (q) => q.eq("kingdomId", kingdomId).eq("cellId", cellIdStr))
+    .collect();
+  return records.some(isSpyExploredRecord);
 }
 
 /**
@@ -647,11 +687,18 @@ export async function completeExpedition(ctx: MutationCtx, expeditionId: Id<"exp
     ? generateExplorationDiscovery(targetCell as WorldCell, ownerName)
     : { description: `Territorio ${expedition.cellId} explorado con éxito.`, isFreeTerritory: true, ownerKingdomName: null };
 
-  // 3. Registrar en territorios explorados del reino si no existía ya
+  // 3. Registrar en territorios explorados del reino con su origen.
+  // [2026-12-17, norma de Nacho] Si la casilla ya constaba solo como visión
+  // (reapertura radio 5) y ahora se completa la misión de espía, la fila se
+  // asciende a origen "spy": es ese registro el que habilita conquistarla
+  // después con ejército. Una expedición heredada sin espías registra
+  // origen "expedition" y no habilita conquista.
   const existingExplored = await ctx.db
     .query("exploredTerritories")
     .withIndex("by_kingdom_and_cell", (q) => q.eq("kingdomId", expedition.kingdomId).eq("cellId", expedition.cellId))
     .first();
+  const wasSpyExplored = existingExplored ? isSpyExploredRecord(existingExplored) : false;
+  const source = expedition.isSpyMission ? "spy" : "expedition";
 
   if (!existingExplored) {
     await ctx.db.insert("exploredTerritories", {
@@ -659,7 +706,17 @@ export async function completeExpedition(ctx: MutationCtx, expeditionId: Id<"exp
       cellId: expedition.cellId,
       discoveredAt: Date.now(),
       discoveryNote: discovery.description,
+      source,
     });
+  } else if (!wasSpyExplored && expedition.isSpyMission) {
+    await ctx.db.patch(existingExplored._id, {
+      discoveredAt: Date.now(),
+      discoveryNote: discovery.description,
+      source,
+    });
+  } else if (!existingExplored.source && wasSpyExplored) {
+    // Fila heredada de espía sin marca: se le pone la marca explícita.
+    await ctx.db.patch(existingExplored._id, { source: "spy" });
   }
 
   // 4. Devolver al ciudadano explorador a la reserva de población civil libre (o devolver espía)
@@ -678,8 +735,9 @@ export async function completeExpedition(ctx: MutationCtx, expeditionId: Id<"exp
     }
   }
 
-  // 5. Conceder recompensa de descubrimiento de recursos si aplica
-  if (discovery.resourceReward) {
+  // 5. Conceder recompensa de descubrimiento de recursos si aplica y la
+  // casilla no constaba ya explorada con espías (sin doble recompensa).
+  if (discovery.resourceReward && !wasSpyExplored) {
     const resources = await ctx.db
       .query("resources")
       .withIndex("by_kingdom", (q) => q.eq("kingdomId", expedition.kingdomId))
@@ -707,8 +765,11 @@ export async function completeExpedition(ctx: MutationCtx, expeditionId: Id<"exp
 
 /**
  * Resuelve cualquier expedición de exploración vencida en el reino.
+ * Exportada para que lanzar/resolver una marcha de conquista primero
+ * registre las misiones de espía ya vencidas (su fila "spy" es el requisito
+ * previo de la conquista) en vez de bloquear por un trámite pendiente.
  */
-async function resolveExpiredExpeditions(ctx: MutationCtx, kingdomId: Id<"kingdoms">, nowMs: number) {
+export async function resolveExpiredExpeditions(ctx: MutationCtx, kingdomId: Id<"kingdoms">, nowMs: number = Date.now()) {
   const queue = await ctx.db
     .query("explorationQueue")
     .withIndex("by_kingdom", (q) => q.eq("kingdomId", kingdomId))
@@ -1071,11 +1132,21 @@ async function executeWorldMapCompactQuery(
     ...exploredRecords.map((r) => String(r.cellId)),
   ]);
 
+  // [2026-12-17, norma de Nacho] Ver ≠ explorar con espías: `knownIds` es
+  // visión; `spyExploredIds` es el requisito previo de conquista. Una misión
+  // de espía ya vencida pero aún sin resolver cuenta aquí para no ofrecer
+  // explorarla dos veces: al lanzar la marcha el servidor la resuelve y
+  // registra su fila "spy" antes de conceder nada.
+  const spyExploredIds = new Set<string>(
+    exploredRecords.filter(isSpyExploredRecord).map((r) => String(r.cellId))
+  );
+
   const activeExpeditionMap = new Map<string, (typeof activeQueue)[0]>();
   const now = Date.now();
   for (const exp of activeQueue) {
     if (now >= exp.completesAt) {
       knownIds.add(exp.cellId);
+      if (exp.isSpyMission) spyExploredIds.add(exp.cellId);
     } else {
       activeExpeditionMap.set(exp.cellId, exp);
     }
@@ -1191,13 +1262,22 @@ async function executeWorldMapCompactQuery(
       state = "fog";
     }
 
-    const canExplore = state === "fog" && canLaunchMore && frontierIds.has(id);
+    const spyExplored = spyExploredIds.has(id);
 
-    const canConquer =
-      isKnown &&
+    // [2026-12-17] Se puede mandar el espía tanto a niebla fronteriza como a
+    // una casilla visible (vista inicial / reapertura) aún no explorada con
+    // espías; sin esto esa casilla jamás podría conquistarse.
+    const canExplore =
+      canLaunchMore &&
       !isOwned &&
-      dbKnown?.ownerKingdomId !== undefined &&
-      dbKnown.ownerKingdomId !== null;
+      !isExploring &&
+      !spyExplored &&
+      (frontierIds.has(id) || isKnown);
+
+    // Solo una casilla explorada con espías puede pasar a conquistarse con
+    // ejército (adyacencia, tope 100/ciudad y círculo protegido se validan
+    // en servidor al lanzar y al llegar la marcha).
+    const canConquer = spyExplored && !isOwned;
 
     let explorationPlan = null;
     if (canExplore) {
@@ -1248,6 +1328,7 @@ async function executeWorldMapCompactQuery(
       ownerColor,
       isHome: isHidden ? false : dbKnown?.isHome ?? false,
       state,
+      spyExplored,
       canExplore,
       canConquer,
       explorationPlan,
@@ -1691,10 +1772,12 @@ async function executeKingdomSpawnRelocation(
         .withIndex("by_owner", (q) => q.eq("ownerKingdomId", item.kingdomId))
         .collect();
       const fromCell = kingdom.homeTerritoryId ?? null;
+      // [2026-12-17, norma de Nacho] La recolocación admin supersedida no
+      // puede regalar territorio: la capital antigua se libera siempre que
+      // se asigna una nueva (intercambio, ganancia neta cero).
       const releasesOldHome =
         fromCell !== null &&
         fromCell !== item.toCellId &&
-        (ownedForRelease.length <= 1 || ownedForRelease.length >= TERRITORIES.MAX_PER_KINGDOM) &&
         ownedForRelease.some((c) => c.cellId === fromCell || c.isHome === true);
 
       stagedCandidates.push({
@@ -1794,10 +1877,10 @@ async function executeKingdomSpawnRelocation(
         ? String(targetDocs[0].ownerKingdomId)
         : null;
       const fromCell = entry.persistedHomeTerritoryId;
+      // [2026-12-17, norma de Nacho] Intercambio sin ganancia neta: ver arriba.
       const releasesOldHome =
         fromCell !== null &&
         fromCell !== entry.proposedHomeCellId &&
-        (ownedForRelease.length <= 1 || ownedForRelease.length >= TERRITORIES.MAX_PER_KINGDOM) &&
         ownedForRelease.some((c) => c.cellId === fromCell || c.isHome === true);
 
       eligibleAutoMoves.push({
@@ -2042,14 +2125,20 @@ async function executeKingdomSpawnRelocation(
       }
       await ctx.db.patch(move.kingdomId, { homeTerritoryId: move.toCellId });
     } else {
-      // Celda destino libre:
-      // - Si el reino solo tiene 1 territorio (su antigua capital), se libera la antigua capital y se asigna la nueva (total = 1).
-      // - Si el reino tiene 2..99 territorios, se conserva la antigua capital como territorio propio normal (isHome: false) y se añade la nueva capital (total = N + 1 <= 100), preservando el 100 % de la propiedad.
-      // - Si el reino tiene exactamente 100 territorios, se sustituye la antigua capital por la nueva (se libera la antigua capital) para no violar jamás el tope de 100, conservando los otros 99 territorios.
-      const mustReleaseOldHome =
-        oldHomeDoc !== null &&
-        oldHomeDoc._id !== targetDoc._id &&
-        (ownedBefore.length <= 1 || ownedBefore.length >= TERRITORIES.MAX_PER_KINGDOM);
+      // [2026-12-17, norma de Nacho] Celda destino libre: intercambio 1×1.
+      // La capital antigua se libera SIEMPRE al asignar la nueva, tenga el
+      // reino 1, 2..99 o 100 territorios: esta recolocación admin
+      // supersedida no puede conceder casillas netas ni regalar territorio
+      // (antes, con 2..99, conservaba la antigua y sumaba +1 sin espía ni
+      // ejército). Sin capital antigua identificable que intercambiar no
+      // hay recolocación: aborta (un reino sin capital nace por el spawn de
+      // 1 casilla, no por esta vía).
+      if (!oldHomeDoc || oldHomeDoc._id === targetDoc._id) {
+        throw new Error(
+          `El reino '${String(move.kingdomId)}' no tiene capital antigua que intercambiar por '${move.toCellId}'; la recolocación no concede territorios netos, rollback atómico.`
+        );
+      }
+      const mustReleaseOldHome = true;
 
       for (const cell of ownedBefore) {
         if (mustReleaseOldHome && oldHomeDoc && cell._id === oldHomeDoc._id) {
@@ -2089,6 +2178,13 @@ async function executeKingdomSpawnRelocation(
     if (freshOwned.length > TERRITORIES.MAX_PER_KINGDOM) {
       throw new Error(
         `Post-verificación fallida: el reino superó el límite de ${TERRITORIES.MAX_PER_KINGDOM} territorios (${freshOwned.length}).`
+      );
+    }
+    // [2026-12-17, norma de Nacho] Ganancia neta cero, siempre: si el total
+    // cambia, rollback atómico de todo el lote.
+    if (freshOwned.length !== ownedBefore.length) {
+      throw new Error(
+        `Post-verificación fallida: la recolocación cambió el total de territorios (${ownedBefore.length} -> ${freshOwned.length}); no puede conceder casillas netas.`
       );
     }
     if (new Set(freshOwned.map((c) => c.cellId)).size !== freshOwned.length) {
@@ -2147,6 +2243,11 @@ async function executeKingdomSpawnRelocation(
  * [2026-12-17] SUPERADA por convex/reopeningMigration.ts para la reapertura
  * (zonas por civilización + recorte 100/ciudad + amnistía). No usar para
  * mover reinos tras la reapertura: su tope histórico es 100/reino.
+ * [2026-12-17, norma de Nacho] Además queda incapaz de conceder casillas
+ * netas: recolocar es un intercambio 1×1 (la capital antigua se libera
+ * siempre) con postcondición de ganancia neta cero y rollback si cambia el
+ * total; sin capital antigua que intercambiar, aborta. No sirve para
+ * regalar territorio saltándose espía + ejército.
  */
 export const applyKingdomSpawnRelocation = mutation({
   args: {
@@ -2347,6 +2448,13 @@ async function executeExplorationStart(
     targetCoord: { q: target.q, r: target.r },
     targetCellId: target.cellId,
     knownCellIds: knownSet,
+    // [2026-12-17] Visible no es explorada con espías: la misión se permite
+    // sobre vista inicial / visión de reapertura y solo se rechaza si la
+    // casilla ya es propia o ya consta explorada con espías.
+    spyExploredCellIds: new Set(
+      exploredDocs.filter(isSpyExploredRecord).map((e) => String(e.cellId))
+    ),
+    ownedCellIds: new Set(ownedDocs.map((c) => String(c.cellId))),
     activeCellIds: activeSet,
     ownedCoords: ownedDocs.map((c) => ({ q: c.q, r: c.r })),
     availableSpies,

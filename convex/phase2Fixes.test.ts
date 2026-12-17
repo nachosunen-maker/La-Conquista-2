@@ -222,9 +222,14 @@ describe("Corrección 1 — Parlamento y fechas de combate (P38)", () => {
       await ctx.db.insert("armyUnits", { kingdomId: atk.kingdomId, unitType: "infanteria", level: 1, count: 200 });
       await ctx.db.insert("armyUnits", { kingdomId: def.kingdomId, unitType: "infanteria", level: 1, count: 100 });
       await ctx.db.insert("exploredTerritories", { kingdomId: atk.kingdomId, cellId: defTerritories.homeTerritoryId!, discoveredAt: T0 });
+      // [2026-12-17, norma de Nacho] La vecina consta explorada con espía:
+      // verla por visión inicial no basta para conquistarla.
+      await ctx.db.insert("exploredTerritories", {
+        kingdomId: atk.kingdomId, cellId: `${ahq + 1},${ahr}`, discoveredAt: T0, source: "spy",
+      });
     });
 
-    // Celda vecina inmediata de la capital regional y conocida por visión inicial
+    // Celda vecina inmediata de la capital, explorada con espía
     const neutralMarch = await atk.asUser.mutation(api.army.launchAttack, {
       kingdomId: atk.kingdomId,
       cellId: `${ahq + 1},${ahr}`,

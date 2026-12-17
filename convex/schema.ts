@@ -230,6 +230,16 @@ export default defineSchema({
       cellId: v.string(), // "q,r" axial
       discoveredAt: v.number(),
       discoveryNote: v.optional(v.string()),
+      /**
+       * [2026-12-17, norma de Nacho] Origen del registro: "spy" (misión de
+       * espía completada, único que habilita conquistar la casilla con
+       * ejército), "reopening" (visión de la migración de reapertura, radio
+       * 5: ver no es explorar) o "expedition" (expedición heredada sin
+       * espías). Opcional por compatibilidad con filas anteriores a la
+       * marca; su criterio está documentado en `isSpyExploredRecord`
+       * (explorationRules.ts).
+       */
+      source: v.optional(v.string()),
     })
       .index("by_kingdom", ["kingdomId"])
       .index("by_kingdom_and_cell", ["kingdomId", "cellId"]),
