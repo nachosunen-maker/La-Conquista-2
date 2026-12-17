@@ -452,6 +452,48 @@ export default defineSchema({
       .index("by_user_and_campaign", ["userId", "campaignId"])
       .index("by_user_and_incident", ["userId", "incidentId"]),
 
+    // [2026-12-17] Plan persistido de la ventana de reapertura, un documento
+    // por reino. La planificación global se fija reino a reino antes de
+    // ejecutar ningún lote (la mutación única superaba el límite de 1 s de
+    // Convex Cloud); la ejecución avanza por fases con cursor y es
+    // idempotente. Solo lo escribe/lee la herramienta interna de reapertura.
+    reopeningPlans: defineTable({
+      operationId: v.string(),
+      order: v.number(),
+      kingdomId: v.id("kingdoms"),
+      kingdomName: v.string(),
+      civilization: v.optional(v.string()),
+      status: v.string(), // planned | executing | done
+      phase: v.string(), // amnesty | territories | cities | fogDelete | fogInsert | final | done
+      cursor: v.number(),
+      reopenAt: v.number(),
+      capitalFrom: v.object({ q: v.number(), r: v.number() }),
+      capitalTo: v.object({ q: v.number(), r: v.number() }),
+      delta: v.object({ q: v.number(), r: v.number() }),
+      anchorDistance: v.number(),
+      zoneRadiusUsed: v.number(),
+      keptCells: v.array(v.object({
+        docId: v.optional(v.string()),
+        fromQ: v.number(), fromR: v.number(), toQ: v.number(), toR: v.number(),
+        cityKey: v.string(), isHome: v.boolean(),
+      })),
+      releasedDocIds: v.array(v.string()),
+      territoriesBefore: v.number(),
+      releasedCount: v.number(),
+      censusBefore: v.optional(v.number()),
+      censusAfter: v.optional(v.number()),
+      censusParts: v.optional(v.any()),
+      terrainBonusBefore: v.optional(v.any()),
+      terrainBonusAfter: v.optional(v.any()),
+      summary: v.optional(v.any()),
+      createdAt: v.number(),
+      updatedAt: v.number(),
+      completedAt: v.optional(v.number()),
+    })
+      .index("by_operation", ["operationId"])
+      .index("by_operation_and_kingdom", ["operationId", "kingdomId"])
+      .index("by_operation_and_status", ["operationId", "status"]),
+
     // Registro persistente e inmutable para usuarios normales de saneamientos del límite de 100 territorios (Punto 2).
     territoryCapAuditLogs: defineTable({
       operationId: v.string(),

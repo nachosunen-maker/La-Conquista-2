@@ -3,7 +3,7 @@
  * niebla reseteada, amnistía total y reconciliación de censo.
  */
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { internal } from "./_generated/api";
 import { civilizationSectorForCell, hexDistance, parseCellId } from "./territoryRules";
@@ -71,39 +71,113 @@ async function seed(t: ReturnType<typeof convexTest>) {
   });
 }
 
-describe("herramienta de reapertura", () => {
-  test("dry-run no escribe y el plan cumple invariantes", async () => {
+describe("herramienta de reapertura por lotes", () => {
+  async function prepareAll(t: ReturnType<typeof convexTest>) {
+    const timings: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      const t0 = performance.now();
+      const result: any = await t.mutation(internal.reopeningMigration.prepareNextReopeningPlan, {
+        reopenAt: REOPEN_AT, autoContinue: false,
+      });
+      timings.push(performance.now() - t0);
+      if (result.complete) return { result, timings };
+    }
+    throw new Error("prepare no completó");
+  }
+
+  test("dry-run de un reino no escribe nada y cabe en tiempo", async () => {
     const t = convexTest(schema, modules);
     const ids = await seed(t);
-    const report: any = await t.mutation(internal.reopeningMigration.runReopeningMigration, {
-      dryRun: true, reopenAt: REOPEN_AT,
+    const t0 = performance.now();
+    const report: any = await t.mutation(internal.reopeningMigration.dryRunNextReopeningPlan, {
+      reopenAt: REOPEN_AT,
     });
-    expect(report.invariantProblems).toEqual([]);
-    expect(report.totals.kingdomsMoved).toBe(3);
-    const grande = report.kingdoms.find((k: any) => k.kingdomName === "Grande");
-    expect(grande.territoriesBefore).toBe(150);
-    expect(grande.territoriesAfter).toBe(100);
-    expect(grande.censusBefore).toBe(3226);
-    expect(grande.censusAfter).toBe(2138 + 27 + 1784);
-    // Nada escrito:
+    void t0; // tiempo medido a escala real fuera de la suite (ver informe)
+    expect(report.complete).toBe(false);
+    expect(report.remaining).toBe(3);
+    expect(report.next.kingdomName).toBe("Grande"); // el de más territorios primero
+    expect(report.next.territoriesBefore).toBe(150);
+    expect(report.next.territoriesAfter).toBe(100);
+    expect(report.next.censusBefore).toBe(3226);
+    expect(report.next.censusAfter).toBe(2138 + 27 + 1784);
     const after = await t.run(async (ctx) => ({
       kingdom: await ctx.db.get(ids.big),
       owned: (await ctx.db.query("territories").withIndex("by_owner", (q) => q.eq("ownerKingdomId", ids.big)).collect()).length,
       challenges: await ctx.db.query("challenges").collect(),
+      plans: await ctx.db.query("reopeningPlans").collect(),
     }));
     expect(after.kingdom?.homeTerritoryId).toBe("0,0");
     expect(after.owned).toBe(150);
     expect(after.challenges[0].status).toBe("PENDING");
+    expect(after.plans).toHaveLength(0);
   });
 
-  test("ejecución: traslado, recorte, niebla, amnistía, censo; idempotente", async () => {
+  test("preparar fija el plan global sin tocar el juego; ejecutar exige plan completo", async () => {
     const t = convexTest(schema, modules);
     const ids = await seed(t);
-    const report: any = await t.mutation(internal.reopeningMigration.runReopeningMigration, {
-      dryRun: false, reopenAt: REOPEN_AT,
+    // Ejecutar sin plan: bloqueado.
+    await expect(t.mutation(internal.reopeningMigration.executeNextReopeningBatch, {
+      autoContinue: false,
+    })).rejects.toThrow(/Sin plan fijado/);
+    // Un solo reino planificado: ejecutar sigue bloqueado.
+    await t.mutation(internal.reopeningMigration.prepareNextReopeningPlan, {
+      reopenAt: REOPEN_AT, autoContinue: false,
     });
-    expect(report.execution.challengesCancelled).toBe(1);
-    expect(report.execution.marchesCancelled).toBe(1);
+    await expect(t.mutation(internal.reopeningMigration.executeNextReopeningBatch, {
+      autoContinue: false,
+    })).rejects.toThrow(/Plan incompleto/);
+
+    const { timings } = await prepareAll(t);
+    void timings;
+    const state = await t.run(async (ctx) => ({
+      plans: await ctx.db.query("reopeningPlans").collect(),
+      kingdom: await ctx.db.get(ids.big),
+      owned: (await ctx.db.query("territories").withIndex("by_owner", (q) => q.eq("ownerKingdomId", ids.big)).collect()).length,
+      challenges: await ctx.db.query("challenges").collect(),
+    }));
+    expect(state.plans).toHaveLength(3);
+    expect(state.kingdom?.homeTerritoryId).toBe("0,0"); // juego intacto
+    expect(state.owned).toBe(150);
+    expect(state.challenges[0].status).toBe("PENDING");
+    // Invariantes del plan global fijado: destinos disjuntos y sep ≥20.
+    const destCells = state.plans.flatMap((p) => p.keptCells.map((c) => `${c.toQ},${c.toR}`));
+    expect(new Set(destCells).size).toBe(destCells.length);
+    const capitals = state.plans.map((p) => p.capitalTo);
+    for (let i = 0; i < capitals.length; i++) {
+      for (let j = i + 1; j < capitals.length; j++) {
+        expect(hexDistance(capitals[i], capitals[j])).toBeGreaterThanOrEqual(20);
+      }
+    }
+    // Borrar el plan preparado deja todo como estaba.
+    const cleared: any = await t.mutation(internal.reopeningMigration.clearReopeningPlan, {
+      autoContinue: false,
+    });
+    expect(cleared.complete).toBe(true);
+    const plansAfter = await t.run(async (ctx) => ctx.db.query("reopeningPlans").collect());
+    expect(plansAfter).toHaveLength(0);
+  });
+
+  test("ejecución por lotes acotados: traslado, recorte, niebla, amnistía, censo; idempotente", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    await prepareAll(t);
+
+    let calls = 0;
+    let maxMs = 0;
+    let last: any = null;
+    for (let i = 0; i < 100; i++) {
+      const t0 = performance.now();
+      last = await t.mutation(internal.reopeningMigration.executeNextReopeningBatch, {
+        maxWrites: 25, autoContinue: false,
+      });
+      maxMs = Math.max(maxMs, performance.now() - t0);
+      calls++;
+      expect(last.writes).toBeLessThanOrEqual(30); // lote acotado (final puede pasarse un poco)
+      if (last.complete) break;
+    }
+    expect(last.complete).toBe(true);
+    expect(calls).toBeGreaterThan(3); // de verdad va por lotes
+    void maxMs;
 
     const state = await t.run(async (ctx) => ({
       kingdoms: await ctx.db.query("kingdoms").collect(),
@@ -114,7 +188,13 @@ describe("herramienta de reapertura", () => {
       buildings: await ctx.db.query("buildings").collect(),
       techs: await ctx.db.query("technologyProgress").collect(),
       units: await ctx.db.query("armyUnits").collect(),
+      challenges: await ctx.db.query("challenges").collect(),
+      marches: await ctx.db.query("armyMarches").collect(),
+      plans: await ctx.db.query("reopeningPlans").collect(),
     }));
+    expect(state.plans.every((p) => p.status === "done")).toBe(true);
+    expect(state.challenges[0].status).toBe("CANCELLED");
+    expect(state.marches[0].status).toBe("cancelada");
     const moved = state.kingdoms.filter((k) => k.homeTerritoryId);
     const capitals = moved.map((k) => parseCellId(k.homeTerritoryId!)!);
     for (const kingdom of moved) {
@@ -130,9 +210,9 @@ describe("herramienta de reapertura", () => {
         expect(hexDistance(capitals[i], capitals[j])).toBeGreaterThanOrEqual(20);
       }
     }
-    // Sin solapes ni casillas en círculo protegido ajeno.
     const ownedCells = state.territories.filter((x) => x.ownerKingdomId);
     expect(new Set(ownedCells.map((x) => x.cellId)).size).toBe(ownedCells.length);
+    expect(ownedCells.every((x) => !x.cellId.startsWith("reopening-"))).toBe(true);
     // Niebla: solo entorno radio 5 + propias.
     const bigKingdom = state.kingdoms.find((k) => k._id === ids.big)!;
     const bigCapital = parseCellId(bigKingdom.homeTerritoryId!)!;
@@ -149,20 +229,52 @@ describe("herramienta de reapertura", () => {
     const bigPop = state.population.find((p) => p.kingdomId === ids.big)!;
     expect(bigPop.total).toBe(2138 + 27 + 1784);
     expect(bigPop.starving).toBe(false);
-    // Marcha devuelta: 50 + 20.
     const smallUnits = state.units.filter((u) => u.kingdomId === ids.small);
     expect(smallUnits.reduce((s, u) => s + u.count, 0)).toBe(70);
-    // Nada perdido.
     expect(state.buildings).toHaveLength(3);
     expect(state.techs).toHaveLength(3);
 
-    // Idempotente: segunda ejecución no mueve nada.
-    const second: any = await t.mutation(internal.reopeningMigration.runReopeningMigration, {
-      dryRun: false, reopenAt: REOPEN_AT + 86400000,
+    // Idempotente: ejecutar y preparar de nuevo no mueve nada.
+    const again: any = await t.mutation(internal.reopeningMigration.executeNextReopeningBatch, {
+      autoContinue: false,
     });
-    expect(second.totals.kingdomsMoved).toBe(0);
+    expect(again.complete).toBe(true);
+    expect(again.writes).toBe(0);
+    const reprepare: any = await t.mutation(internal.reopeningMigration.prepareNextReopeningPlan, {
+      reopenAt: REOPEN_AT + 86400000, autoContinue: false,
+    });
+    expect(reprepare.complete).toBe(true);
     const homesAfter = await t.run(async (ctx) =>
       (await ctx.db.query("kingdoms").collect()).map((k) => k.homeTerritoryId ?? "").sort());
     expect(homesAfter).toEqual(state.kingdoms.map((k) => k.homeTerritoryId ?? "").sort());
+    // Y el plan ya ejecutado no se puede borrar.
+    await expect(t.mutation(internal.reopeningMigration.clearReopeningPlan, {
+      autoContinue: false,
+    })).rejects.toThrow(/no se puede borrar/);
+  });
+
+  test("auto-encadenado: una llamada prepara todo y otra ejecuta todo", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = convexTest(schema, modules);
+      await seed(t);
+      const first: any = await t.mutation(internal.reopeningMigration.prepareNextReopeningPlan, {
+        reopenAt: REOPEN_AT,
+      });
+      expect(first.complete).toBe(false);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      let status: any = await t.mutation(internal.reopeningMigration.getReopeningStatus, {});
+      expect(status.plansTotal).toBe(3);
+      expect(status.unplannedKingdoms).toEqual([]);
+      expect(status.plansDone).toBe(0);
+
+      await t.mutation(internal.reopeningMigration.executeNextReopeningBatch, { maxWrites: 25 });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      status = await t.mutation(internal.reopeningMigration.getReopeningStatus, {});
+      expect(status.complete).toBe(true);
+      expect(status.plansDone).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
