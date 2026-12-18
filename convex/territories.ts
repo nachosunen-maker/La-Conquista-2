@@ -1155,10 +1155,39 @@ async function executeWorldMapCompactQuery(
   // Agrupar celdas conocidas pendientes por columna axial `q` con rango [rMin, rMax],
   // límite `.take(col.takeLimit)` (maxRangeSpan + 1 centinela) y concurrencia <= 8.
   const alreadyLoadedIds = new Set<string>(knownTerritoryByCellId.keys());
-  const columnPlan = buildKnownColumnQueries(knownIds, alreadyLoadedIds, MAP.RADIUS);
   let queryMetrics: ColumnQueryExecutionMetrics = emptyMetrics;
 
-  if (columnPlan.columns.length > 0) {
+  // [2026-12-18 ancho de banda] Con pocas casillas conocidas (caso real
+  // tras la reapertura: cientos), lecturas puntuales by_cell leen solo
+  // documentos conocidos; el rango por columna leía territorios ajenos
+  // de la misma columna y los descartaba, facturando igual. Con niebla
+  // muy amplia se mantiene el plan por columnas, acotado.
+  const pendingKnownIds = Array.from(knownIds).filter((id) => !alreadyLoadedIds.has(id));
+  if (pendingKnownIds.length > 0 && pendingKnownIds.length <= 600) {
+    const docGroups = await Promise.all(
+      pendingKnownIds.map((id) =>
+        ctx.db.query("territories").withIndex("by_cell", (idx) => idx.eq("cellId", id)).take(2)
+      )
+    );
+    let retrieved = 0;
+    for (const group of docGroups) {
+      if (group.length > 1) {
+        throw new Error(`Registro duplicado detectado en territorios para la coordenada ${group[0].cellId}.`);
+      }
+      if (group[0]) {
+        retrieved += 1;
+        knownTerritoryByCellId.set(group[0].cellId, group[0]);
+      }
+    }
+    queryMetrics = {
+      ...emptyMetrics,
+      indexedQueriesCount: pendingKnownIds.length,
+      docsRetrievedCount: retrieved,
+      docsAcceptedCount: retrieved,
+    };
+  } else if (pendingKnownIds.length > 600) {
+    const columnPlan = buildKnownColumnQueries(knownIds, alreadyLoadedIds, MAP.RADIUS);
+    if (columnPlan.columns.length > 0) {
     const { docs: fetchedKnownDocs, metrics } = await executeBoundedColumnQueries(
       columnPlan.columns,
       knownIds,
@@ -1175,6 +1204,7 @@ async function executeWorldMapCompactQuery(
     for (let i = 0; i < fetchedKnownDocs.length; i++) {
       const doc = fetchedKnownDocs[i];
       knownTerritoryByCellId.set(doc.cellId, doc);
+    }
     }
   }
 
@@ -1318,22 +1348,23 @@ async function executeWorldMapCompactQuery(
     const ownerId = dbKnown?.ownerKingdomId ?? null;
     const ownerColor = isHidden ? null : ownerId ? colorsMap.get(String(ownerId)) ?? "#d4af37" : null;
 
+    // [2026-12-18 ancho de banda] Payload ligero: sin nulos ni falsos, y
+    // ownerName/ownerColor salen de kingdomLegend en el cliente. Con
+    // 2.000 casillas conocidas la respuesta bajó de ~528 KB a ~250 KB.
     visibleCells.push({
       cellId: id,
       q: coord.q,
       r: coord.r,
       terrain: isHidden ? "desconocido" : realTerrain,
-      ownerKingdomId: isHidden ? null : ownerId,
-      ownerName: isHidden ? null : ownerId ? names.get(String(ownerId)) ?? null : null,
-      ownerColor,
-      isHome: isHidden ? false : dbKnown?.isHome ?? false,
       state,
-      spyExplored,
-      canExplore,
-      canConquer,
-      explorationPlan,
-      expedition,
-    });
+      ...(isHidden || !ownerId ? {} : { ownerKingdomId: ownerId }),
+      ...(!isHidden && dbKnown?.isHome ? { isHome: true } : {}),
+      ...(spyExplored ? { spyExplored: true } : {}),
+      ...(canExplore ? { canExplore: true } : {}),
+      ...(canConquer ? { canConquer: true } : {}),
+      ...(explorationPlan ? { explorationPlan } : {}),
+      ...(expedition ? { expedition } : {}),
+    } as any);
   }
 
   return {

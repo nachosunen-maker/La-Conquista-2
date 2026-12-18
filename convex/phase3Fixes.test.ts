@@ -758,7 +758,7 @@ describe("Fase 3 — Bloque D: Privacidad del mapa y orden de autorización en g
     expect(revealedCompact?.ownerKingdomId).toBe(kB.kingdomId);
     expect(revealedCompact?.isHome).toBe(true);
     expect(revealedCompact?.terrain).not.toBe("desconocido");
-    expect(revealedCompact?.ownerName).toBe("Reino B");
-    expect(revealedCompact?.ownerColor).toBeTruthy();
+    expect(afterSpyCompact.kingdomLegend.find((k: any) => k.id === String(kB.kingdomId))?.name).toBe("Reino B");
+    expect(afterSpyCompact.kingdomLegend.find((k: any) => k.id === String(kB.kingdomId))?.color).toBeTruthy();
   });
 });

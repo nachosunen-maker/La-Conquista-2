@@ -309,7 +309,7 @@ describe("Bloque 1 — Convex: consultas agrupadas por columna axial q, coste ac
     const visibleRival = compactA.visibleCells.find((c: any) => c.cellId === "0,40");
     expect(visibleRival).toBeDefined();
     expect(visibleRival?.ownerKingdomId).toBe(kingdomB._id);
-    expect(visibleRival?.ownerName).toBe("Imperio Oculto");
+    expect(compactA.kingdomLegend.find((l: any) => l.id === String(kingdomB._id))?.name).toBe("Imperio Oculto");
 
     // (0, 10) está dentro del rango [rMin, rMax] de la columna q=0 pero BAJO NIEBLA -> JAMÁS debe exponerse
     const leaked = compactA.visibleCells.find((c: any) => c.cellId === "0,10");

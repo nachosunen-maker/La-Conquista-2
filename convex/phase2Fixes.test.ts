@@ -381,9 +381,9 @@ describe("Corrección 3 — Niebla de guerra coherente en getWorldMapCompact", (
 
     const cellDuringCompact = compactDuring.visibleCells.find((c) => c.cellId === expTargetId);
     expect(cellDuringCompact?.state).toBe("exploring");
-    expect(cellDuringCompact?.ownerKingdomId).toBeNull();
-    expect(cellDuringCompact?.ownerName).toBeNull();
-    expect(cellDuringCompact?.isHome).toBe(false);
+    expect(cellDuringCompact?.ownerKingdomId ?? null).toBeNull();
+    expect(cellDuringCompact).not.toHaveProperty("ownerName");
+    expect(cellDuringCompact?.isHome ?? false).toBe(false);
     expect(cellDuringCompact?.terrain).toBe("desconocido");
 
     // 5. Tras descubrir por exploración/espionaje, la consulta muestra exactamente el territorio enemigo y la leyenda

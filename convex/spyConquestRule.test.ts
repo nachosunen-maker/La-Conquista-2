@@ -88,9 +88,9 @@ describe("norma espía + ejército 2026-12-17", () => {
     const mapBefore: any = await asUser.query(api.territories.getWorldMapCompact, { kingdomId });
     const cellBefore = mapBefore.visibleCells.find((c: any) => c.cellId === target);
     expect(cellBefore.state).toBe("explored");
-    expect(cellBefore.spyExplored).toBe(false);
+    expect(cellBefore.spyExplored ?? false).toBe(false);
     expect(cellBefore.canExplore).toBe(true);
-    expect(cellBefore.canConquer).toBe(false);
+    expect(cellBefore.canConquer ?? false).toBe(false);
 
     await expect(
       asUser.mutation(api.army.launchAttack, {
@@ -158,7 +158,7 @@ describe("norma espía + ejército 2026-12-17", () => {
     const map: any = await asUser.query(api.territories.getWorldMapCompact, { kingdomId });
     const cell = map.visibleCells.find((c: any) => c.cellId === withSource);
     expect(cell.state).toBe("explored");
-    expect(cell.spyExplored).toBe(false);
+    expect(cell.spyExplored ?? false).toBe(false);
     expect(cell.canExplore).toBe(true);
 
     const exp = await asUser.mutation(api.territories.startExploration, { kingdomId, cellId: withSource, spiesCount: 1 });

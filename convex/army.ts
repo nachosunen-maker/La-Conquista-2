@@ -364,6 +364,56 @@ export const getArmyState = query({
   },
 });
 
+/**
+ * [2026-12-18 ancho de banda] Resumen ligero para el mapa: espías
+ * utilizables y totales por tipo. El mapa suscribía getArmyState entero
+ * (13,6 KB, 7 tablas con catálogos) solo para estos números, y se
+ * reejecutaba con cada escritura de economía/población/tecnologías.
+ */
+export const getArmySummary = query({
+  args: { kingdomId: v.id("kingdoms") },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const kingdom = await ctx.db.get(args.kingdomId);
+    if (!kingdom) throw new Error("Reino no encontrado.");
+    const isDemoRead = kingdom.userId === "guest_g9ai8cz";
+    if (!isDemoRead && !isKingdomOwner(kingdom.userId, identity?.subject)) {
+      throw new Error("No autorizado: solo puede consultar su propio reino.");
+    }
+    const [units, queue, buildings, explorationExpeditions] = await Promise.all([
+      readArmyUnitDocs(ctx, args.kingdomId),
+      readTrainingQueue(ctx, args.kingdomId),
+      ctx.db.query("buildings").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect(),
+      ctx.db.query("explorationQueue").withIndex("by_kingdom", (q) => q.eq("kingdomId", args.kingdomId)).collect(),
+    ]);
+    const collection = validateBuildingCollection(buildings);
+    const buildingLevels = collection.success ? collection.levels : {};
+    const summary = summarizeArmy(units);
+    const activeSpies = units.filter((doc) => isSpyUnitDoc(doc)).reduce((sum, doc) => sum + Math.max(0, doc.count ?? 0), 0);
+    const woundedSpies = units.filter((doc) => isSpyUnitDoc(doc)).reduce((sum, doc) => sum + Math.max(0, doc.wounded ?? 0), 0);
+    const busySpies = explorationExpeditions.filter((exp) => exp.isSpyMission).reduce((sum, exp) => sum + (exp.scoutsCount ?? 1), 0);
+    const inQueueSpies = queue.filter((doc) => normalizeUnitType(doc.unitType) === "espia").reduce((sum, doc) => sum + Math.max(0, doc.count ?? 0), 0);
+    const capacity = spyCapacity(buildingLevels.cuartel ?? 0);
+    const byType: Record<string, number> = {};
+    for (const [type, entry] of Object.entries(summary.byType)) {
+      if (entry.active > 0) byType[type] = entry.active;
+    }
+    return {
+      spies: {
+        active: activeSpies,
+        wounded: woundedSpies,
+        busy: busySpies,
+        inQueue: inQueueSpies,
+        occupied: activeSpies + woundedSpies + busySpies + inQueueSpies,
+        capacity,
+        usable: Math.min(activeSpies, Math.max(0, capacity - busySpies - woundedSpies)),
+        cuartelLevel: buildingLevels.cuartel ?? 0,
+      },
+      army: { totalActive: summary.totalActive, byType },
+    };
+  },
+});
+
 /** [FASE 2] Ascenso global del nivel militar del reino (del nivel 1 al 5). */
 export const upgradeArmyLevel = mutation({
   args: {

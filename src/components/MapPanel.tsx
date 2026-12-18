@@ -35,7 +35,7 @@ import { MEDIEVAL_TERRAIN_PALETTE } from "../map/terrainVisuals";
 import { normalizeErrorMessage, StatusMessages } from "./shared";
 
 const getWorldMapCompactQuery = makeFunctionReference<"query">("territories:getWorldMapCompact");
-const getArmyStateQuery = makeFunctionReference<"query">("army:getArmyState");
+const getArmyStateQuery = makeFunctionReference<"query">("army:getArmySummary");
 
 const startExplorationMutation = makeFunctionReference<"mutation">("territories:startExploration");
 // [P0 2026-12-12] Referencias a las funciones reales del servidor (contrato en
@@ -280,12 +280,27 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
   const visibleById = useMemo(() => {
     const map = new Map<string, RenderableMapCell>();
     if (!world?.visibleCells) return map;
+    // [2026-12-18 ancho de banda] El servidor omite nulos/falsos y
+    // ownerName/ownerColor (salen de kingdomLegend); se normaliza aquí.
+    const legendById = new Map((world.kingdomLegend ?? []).map((k) => [k.id, k]));
     for (let i = 0; i < world.visibleCells.length; i++) {
-      const c = world.visibleCells[i];
-      map.set(c.cellId, c);
+      const c: any = world.visibleCells[i];
+      const legend = c.ownerKingdomId ? legendById.get(String(c.ownerKingdomId)) : undefined;
+      map.set(c.cellId, {
+        ...c,
+        ownerKingdomId: c.ownerKingdomId ?? null,
+        ownerName: legend?.name ?? null,
+        ownerColor: legend?.color ?? null,
+        isHome: c.isHome ?? false,
+        spyExplored: c.spyExplored ?? false,
+        canExplore: c.canExplore ?? false,
+        canConquer: c.canConquer ?? false,
+        explorationPlan: c.explorationPlan ?? null,
+        expedition: c.expedition ?? null,
+      });
     }
     return map;
-  }, [world?.visibleCells]);
+  }, [world?.visibleCells, world?.kingdomLegend]);
 
   const ownedCells = useMemo(() => {
     if (!world?.visibleCells) return [] as RenderableMapCell[];
@@ -460,11 +475,11 @@ export function MapPanel(props: { kingdomId: string; isOwner: boolean; homeTerri
       kingdomId,
       homeTerritoryId: effectiveHomeId,
       pendingClaims: 0,
-      visibleCells: world.visibleCells,
+      visibleCells: Array.from(visibleById.values()),
       claimableAdjacentIds,
       activeMarches: world.activeMarches,
     });
-  }, [world, kingdomId, effectiveHomeId, claimableAdjacentIds]);
+  }, [world, visibleById, kingdomId, effectiveHomeId, claimableAdjacentIds]);
 
   // Sincronizar selección con la capa dinámica O(1) (no redibuja la capa base)
   useEffect(() => {
